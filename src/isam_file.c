@@ -14,13 +14,14 @@ static ISAM_ErrorCode LastError = ISAM_OK;
 
 /* Βοηθητικό macro: καλεί μια συνάρτηση του επιπέδου BF και, σε περίπτωση
    σφάλματος, εκτυπώνει την περιγραφή του και επιστρέφει HP_ERROR */
-#define CALL_BF(call)         \
-{                             \
-    BF_ErrorCode code = call; \
-    if (code != BF_OK) {      \
-        BF_PrintError(code);  \
-        return ISAM_ERROR;    \
-    }                         \
+#define CALL_BF(call)            \
+{                                \
+    BF_ErrorCode code = call;    \
+    if (code != BF_OK) {         \
+        BF_PrintError(code);     \
+        LastError = ISAM_ERROR;  \
+        return ISAM_ERROR;       \
+    }                            \
 }
 
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen) {
@@ -42,19 +43,9 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     }
 
     // αν το αρχείο υπάρχει ήδη η BF_CreateFile επιστρέφει σφάλμα
-    file_code = BF_CreateFile(indexName);
-    if (file_code != BF_OK) {
-        BF_PrintError(file_code);
-        LastError = ISAM_ERROR;
-        return ISAM_ERROR;
-    }
+    CALL_BF(BF_CreateFile(indexName));
 
-    file_code = BF_OpenFile(indexName, &file_desc);
-    if (file_code != BF_OK) {
-        BF_PrintError(file_code);
-        LastError = ISAM_ERROR;
-        return ISAM_ERROR;
-    }
+    CALL_BF(BF_OpenFile(indexName, &file_desc));
 
     BF_Block *block;
     BF_Block_Init(&block);
@@ -91,19 +82,34 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     }
 
     BF_Block_Destroy(&block);
-
-    file_code = BF_CloseFile(file_desc);
-    if (file_code != BF_OK) {
-        BF_PrintError(file_code);
-        LastError = ISAM_ERROR;
-        return ISAM_ERROR;
-    }
+    CALL_BF(BF_CloseFile(file_desc));
 
     return ISAM_OK;
 }
 
 
-ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName){
+ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName) {
+    if (IndexFileName == NULL) {
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+
+    // αν το αρχείο είναι ανοιχτό δεν μπορεί να διαγραφεί
+    for (int i = 0; i < BF_MAX_OPEN_FILES; i++) {
+        if (OpenFiles[i].headerBlock != NULL && strcmp(OpenFiles[i].fileName, IndexFileName) == 0) {
+            fprintf(stderr, "%s is open and cannot be destroyed\n", IndexFileName);
+            LastError = ISAM_ERROR;
+            return ISAM_ERROR;
+        }
+    }
+
+    // διαγραφή από το σύστημα αρχείων
+     if (remove(IndexFileName) != 0) {
+        perror(IndexFileName);
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+
     return ISAM_OK;
 }
 
@@ -178,11 +184,34 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
     return ISAM_OK;
 }
 
-void ISAM_PrintError(char *ErrorString){
+void ISAM_PrintError(char *ErrorString) {
+    const char *message;
 
+    switch (LastError) {
+        case ISAM_OK:
+            message = "no error";
+            break;
+        case ISAM_ERROR:
+            message = "operation failed";
+            break;
+        case ISAM_EOVAL:
+            message = "no more entries satisfy the condition";
+            break;
+        case ISAM_EOF:
+            message = "end of file";
+            break;
+        default:
+            message = "unknown error";
+            break;
+    }
+
+    if (ErrorString != NULL) {
+        fprintf(stderr, "%s: %s\n", ErrorString, message);
+    } else {
+        fprintf(stderr, "%s\n", message);
+    }
 }
 
 void ISAM_Close(){
 
 }
-
