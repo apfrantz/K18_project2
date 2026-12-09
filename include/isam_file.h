@@ -21,30 +21,35 @@ typedef enum ISAM_ErrorCode {
    κατά την ISAM_SortAscending (η τιμή θα αλλάξει στην εξέταση, 3 έως 200) */
 #define ISAM_BUFFERS_FOR_SORTING 50
 
-typedef struct ISAM_info {
 
-    int fileDesc;
-    BF_Block *headerBlock;
 
-    char fileName[100];     // για να ελέγχει η ISAM_DestroyIndex αν το αρχείο είναι ανοιχτό
-    char attrName[20];
-    int attrLen;            // 4, 25, 20, 4, 20
-    int attrType;           // 0 = ακέραιος (id, postcode), 1 = string
-
-    int entry_size;         // attrLen + sizeof(int)
-    int max_entries;        // ζεύγη [key, blockid] ανά block
+typedef struct ISAM_metadata {
+    char attrName[20]; // "id", "firstname", "lastname", "postcode" ή "city"
+    int attrLen; // 4, 25, 20, 4, 20
 
     int last_block_id;      // τελευταίο block του 1ου επιπέδου
     int is_sorted;
     int dir_first_block;    // πρώτο block του 2ου επιπέδου (μετά το sort)
     int dir_blocks;         // πλήθος blocks του 2ου επιπέδου
+} ISAM_metadata ;
+
+
+typedef struct ISAM_info {
+    int fileDesc;
+    BF_Block *headerBlock;
+
+    char fileName[100];     // για να ελέγχει η ISAM_DestroyIndex αν το αρχείο είναι ανοιχτό
+    int attrType;           // 0 = int (id, postcode), 1 = string (firstname, lastname, city)
+
+    int entry_size;         // attrLen + sizeof(int)
+    int max_entries;        // ζεύγη [key, blockid] ανά block
 
     int iterator_active;
     int iterator_operation;
     char iterator_value[25];
     int iterator_block;
     int iterator_slot;
-} ISAM_info;
+} ISAM_info ;
 
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen);
 
