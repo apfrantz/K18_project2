@@ -21,18 +21,17 @@ typedef enum ISAM_ErrorCode {
    κατά την ISAM_SortAscending (η τιμή θα αλλάξει στην εξέταση, 3 έως 200) */
 #define ISAM_BUFFERS_FOR_SORTING 50
 
-
-
 typedef struct ISAM_metadata {
-    char attrName[20]; // "id", "firstname", "lastname", "postcode" ή "city"
-    int attrLen; // 4, 25, 20, 4, 20
+    char attrName[20];      // "id", "firstname", "lastname", "postcode" ή "city"
+    int attrLen;            // 4, 25, 20, 4, 20
 
     int last_block_id;      // τελευταίο block του 1ου επιπέδου
+    
     int is_sorted;
+
     int dir_first_block;    // πρώτο block του 2ου επιπέδου (μετά το sort)
     int dir_blocks;         // πλήθος blocks του 2ου επιπέδου
-} ISAM_metadata ;
-
+} ISAM_metadata;
 
 typedef struct ISAM_info {
     int fileDesc;
@@ -49,7 +48,7 @@ typedef struct ISAM_info {
     char iterator_value[25];
     int iterator_block;
     int iterator_slot;
-} ISAM_info ;
+} ISAM_info;
 
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen);
 
