@@ -168,11 +168,105 @@ ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc)
 }
 
 ISAM_ErrorCode ISAM_CloseIndexFile(int IndexFileDesc){
+    if(IndexFileDesc < 0 || IndexFileDesc > BF_MAX_OPEN_FILES - 1 || OpenFiles[IndexFileDesc].headerBlock == NULL)
+    {
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    BF_Block *Block0 = OpenFiles[IndexFileDesc].headerBlock;
+    BF_ErrorCode UnpinCode = BF_UnpinBlock(Block0);
+    if(UnpinCode != BF_OK)
+    {
+        BF_Block_Destroy(&Block0);
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    BF_Block_Destroy(&Block0);
+    CALL_BF(BF_CloseFile(IndexFileDesc));
+    memset(&OpenFiles[IndexFileDesc], 0, sizeof(ISAM_info));
     return ISAM_OK;
-
 }
 
 ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entryBlockID){
+    if(IndexFileDesc < 0 || IndexFileDesc > BF_MAX_OPEN_FILES - 1 || OpenFiles[IndexFileDesc].headerBlock == NULL || entryValue == NULL || entryBlockID == NULL)
+    {
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    ISAM_info *info = &OpenFiles[IndexFileDesc];
+    char *Data = BF_Block_GetData(info -> headerBlock);
+    ISAM_metadata *meta = (ISAM_metadata*)(Data + 8);
+    if(meta -> is_sorted == 1)
+    {
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    char *BlockData;
+    BF_Block *Block;
+    BF_Block_Init(&Block);
+    BF_ErrorCode ErrorCode;
+    if(meta -> last_block_id == 0)
+    {
+        ErrorCode = BF_AllocateBlock(IndexFileDesc, Block);
+        if(ErrorCode != BF_OK)
+        {
+            BF_Block_Destroy(&Block);
+            LastError = ISAM_ERROR;
+            return ISAM_ERROR;
+        }
+        BlockData = BF_Block_GetData(Block);
+        meta -> last_block_id = 1;
+        BF_Block_SetDirty(info -> headerBlock);
+        *(int*)BlockData = 1;
+    }
+    else
+    {
+        ErrorCode = BF_GetBlock(IndexFileDesc, meta -> last_block_id, Block);
+        if(ErrorCode != BF_OK)
+        {
+            BF_Block_Destroy(&Block);
+            LastError = ISAM_ERROR;
+            return ISAM_ERROR;
+        }
+        BlockData = BF_Block_GetData(Block);
+        if(*(int*)BlockData == info -> max_entries)
+        {
+            ErrorCode = BF_UnpinBlock(Block);
+            if(ErrorCode != BF_OK)
+            {
+                BF_Block_Destroy(&Block);
+                LastError = ISAM_ERROR;
+                return ISAM_ERROR;
+            }
+            ErrorCode = BF_AllocateBlock(IndexFileDesc, Block);
+            if(ErrorCode != BF_OK)
+            {
+                BF_Block_Destroy(&Block);
+                LastError = ISAM_ERROR;
+                return ISAM_ERROR;
+            }
+            meta -> last_block_id++;
+            BF_Block_SetDirty(info -> headerBlock);
+            BlockData = BF_Block_GetData(Block);
+            *(int*)BlockData = 1;
+        }
+        else
+        {
+            (*(int*)BlockData)++;
+        }
+    }
+    int slot = (*(int*)BlockData) - 1;
+    memcpy(BlockData + sizeof(int) + info -> entry_size * slot, entryValue, meta -> attrLen);
+    memcpy(BlockData + sizeof(int) + info -> entry_size * slot + meta -> attrLen, entryBlockID, sizeof(int));
+    BF_Block_SetDirty(Block);
+    ErrorCode = BF_UnpinBlock(Block);
+    if(ErrorCode != BF_OK)
+    {
+        BF_Block_Destroy(&Block);
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    BF_Block_Destroy(&Block);
     return ISAM_OK;
 }
 
@@ -213,5 +307,11 @@ void ISAM_PrintError(char *ErrorString) {
 }
 
 void ISAM_Close(){
-
+    for(int i = 0; i < BF_MAX_OPEN_FILES; i++)
+    {
+        if(OpenFiles[i].headerBlock != NULL)
+        {
+            ISAM_CloseIndexFile(i);
+        }
+    }
 }
