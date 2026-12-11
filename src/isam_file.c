@@ -550,14 +550,14 @@ static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *va
 
 ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
     
-    if (IndexFileDesc < 0 || IndexFileDesc >= BF_MAX_OPEN_FILES || open_indexes[IndexFileDesc].headerBlock == NULL
-                    || value == NULL || retBlockID == NULL || operation < EQUAL || operation > GREATER_THAN) {
-        last_error = ISAM_ERROR;
+    if (IndexFileDesc < 0 || IndexFileDesc >= BF_MAX_OPEN_FILES || OpenFiles[IndexFileDesc].headerBlock == NULL
+        || value == NULL || retBlockID == NULL || operation < EQUAL || operation > GREATER_THAN) {
+        LastError = ISAM_ERROR;
         return ISAM_ERROR;
     }
     
     BF_ErrorCode file_code;
-    ISAM_info *info = &open_indexes[IndexFileDesc];
+    ISAM_info *info = &OpenFiles[IndexFileDesc];
     ISAM_metadata *meta = getMetadata(info); 
     
     // δεν υπάρχει ενεργός iterator ή άλλαξε το operation ή το value --> νεά αναζήτηση
@@ -583,7 +583,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
             int start = findStartBlock(IndexFileDesc, info, operation, value);
             if (start == -1) {  
                 info->iterator_active = 0;
-                last_error = ISAM_ERROR;
+                LastError = ISAM_ERROR;
                 return ISAM_ERROR;
             } 
          info->iterator_block = start;
@@ -601,7 +601,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         if (file_code != BF_OK) {
             BF_PrintError(file_code);
             BF_Block_Destroy(&block);
-            last_error = ISAM_ERROR;
+            LastError = ISAM_ERROR;
             return ISAM_ERROR;
         }
 
@@ -617,7 +617,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
 
     // δεν υπάρχει άλλο ταίριασμα και κάνουμε reset τον iterator
     info->iterator_active = 0;
-    last_error = ISAM_EOVAL;
+    LastError = ISAM_EOVAL;
     
     return ISAM_EOVAL;
 }
