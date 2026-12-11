@@ -270,7 +270,199 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     return ISAM_OK;
 }
 
+static int CompareEntries(const char *a, const char *b, int attrType, int attrLen){
+    if(attrType == 0)
+    {
+        int intA = *(const int*)a;
+        int intB = *(const int*)b;
+        return (intA > intB) - (intA < intB);
+    }
+    else
+    {
+        return strncmp(a, b, attrLen);
+    }
+}
+
+static void SwapEntries(char *a, char *b, int entrySize){
+    char temp[30]; /* Το μεγαλύτερο entry size είναι 25 (firstname) + 4 (int) = 29 bytes */
+    memcpy(temp, a, entrySize);
+    memcpy(a, b, entrySize);
+    memcpy(b, temp, entrySize);
+}
+
+static char *GetPinnedEntry(char **BlockPointers, int maxEntries, int EntrySize, int index){
+    int b = index / maxEntries;
+    int slot = index % maxEntries;
+    return BlockPointers[b] + sizeof(int) + slot * EntrySize;
+}
+
+static void SortPinnedBlocks(char **BlockPointers, int TotalEntries, int MaxEntries, int EntrySize, int AttrType, int AttrLen){
+    for(int i = 1; i < TotalEntries; i++)
+    {
+        for(int j = i; j > 0; j--)
+        {
+            char *Previous = GetPinnedEntry(BlockPointers, MaxEntries, EntrySize, j - 1);
+            char *Current = GetPinnedEntry(BlockPointers, MaxEntries, EntrySize, j);
+            if(CompareEntries(Previous, Current, AttrType, AttrLen) > 0)
+            {
+                SwapEntries(Previous, Current, EntrySize);
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+}
+
+static ISAM_ErrorCode Cleanup(BF_Block **Buffers, int *Pinned, int TempFileDesc[2], char TempName[2][64], BF_ErrorCode Error){
+    if(Error != BF_OK)
+    {
+        BF_PrintError(Error);
+    }
+    for(int i = 0; i < ISAM_BUFFERS_FOR_SORTING; i++)
+    {
+        if(Pinned[i])
+        {
+            BF_UnpinBlock(Buffers[i]);
+        }
+        BF_Block_Destroy(&Buffers[i]);
+    }
+    for(int i = 0; i < 2; i++)
+    {
+        if(TempFileDesc[i] != -1)
+        {
+            BF_CloseFile(TempFileDesc[i]);
+            remove(TempName[i]);
+        }
+    }
+    LastError = ISAM_ERROR;
+    return ISAM_ERROR;
+}
+
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
+    if(IndexFileDesc < 0 || IndexFileDesc > BF_MAX_OPEN_FILES - 1 || OpenFiles[IndexFileDesc].headerBlock == NULL || ISAM_BUFFERS_FOR_SORTING < 3)
+    {
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    ISAM_info *info = &OpenFiles[IndexFileDesc];
+    char *Data = BF_Block_GetData(info -> headerBlock);
+    ISAM_metadata *meta = (ISAM_metadata*)(Data + 8);
+    if(meta -> is_sorted == 1)
+    {
+        return ISAM_OK;
+    }
+    if(meta -> last_block_id == 0)
+    {
+        meta -> is_sorted = 1;
+        meta -> dir_blocks = 0;
+        meta -> dir_first_block = 0;
+        info -> iterator_active = 0;
+        BF_Block_SetDirty(info -> headerBlock);
+        return ISAM_OK;
+    }
+    BF_Block *Buffers[ISAM_BUFFERS_FOR_SORTING];
+    int Pinned[ISAM_BUFFERS_FOR_SORTING];
+    for(int i = 0; i < ISAM_BUFFERS_FOR_SORTING; i++)
+    {
+        BF_Block_Init(&Buffers[i]);
+        Pinned[i] = 0;
+    }
+    BF_ErrorCode Error;
+    char TempName[2][64];
+    int TempFileDesc[2] = {-1, -1};
+    snprintf(TempName[0], sizeof(TempName[0]), "Temp_Sort0_%d.bf", IndexFileDesc);
+    snprintf(TempName[1], sizeof(TempName[1]), "Temp_Sort1_%d.bf", IndexFileDesc);
+    int TotalBlocks = meta -> last_block_id;
+    char *BlockPointers[ISAM_BUFFERS_FOR_SORTING];
+    if(TotalBlocks <= ISAM_BUFFERS_FOR_SORTING)
+    {
+        for(int i = 0; i < TotalBlocks; i++)
+        {
+            Error = BF_GetBlock(IndexFileDesc, i + 1, Buffers[i]);
+            if(Error != BF_OK)
+            {
+                return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+            }
+            Pinned[i] = 1;
+            BlockPointers[i] = BF_Block_GetData(Buffers[i]);
+        }
+        int TotalEntries = (TotalBlocks - 1) * info -> max_entries + (*(int*)BlockPointers[TotalBlocks - 1]);
+        SortPinnedBlocks(BlockPointers, TotalEntries, info -> max_entries, info -> entry_size, info -> attrType, meta -> attrLen);
+        for(int i = 0; i < TotalBlocks; i++)
+        {
+            BF_Block_SetDirty(Buffers[i]);
+            Error = BF_UnpinBlock(Buffers[i]);
+            Pinned[i] = 0;
+            if(Error != BF_OK)
+            {
+                return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+            }
+        }
+    }
+    else
+    {
+        /* σε περίπτωση που υπάρχει και άλλο αρχείο με
+        το ίδιο όνομα, το καθαρίζουμε πρωτού γράψουμε */
+        remove(TempName[0]);
+        Error = BF_CreateFile(TempName[0]);
+        if(Error != BF_OK)
+        {
+            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+        }
+        Error = BF_OpenFile(TempName[0], &TempFileDesc[0]);
+        if(Error != BF_OK)
+        {
+            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+        }
+        char BlockCopy[BF_BLOCK_SIZE];
+        for(int StartBlock = 1; StartBlock < TotalBlocks; StartBlock += ISAM_BUFFERS_FOR_SORTING)
+        {
+            int Count = TotalBlocks - StartBlock + 1;
+            if(Count > ISAM_BUFFERS_FOR_SORTING)
+            {
+                Count = ISAM_BUFFERS_FOR_SORTING;
+            }
+            for(int i = 0; i < Count; i++)
+            {
+                Error = BF_GetBlock(TempFileDesc[0], StartBlock + i, Buffers[i]);
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+                Pinned[i] = 1;
+                BlockPointers[i] = BF_Block_GetData(Buffers[i]);
+            }
+            int EntriesforSorting = (Count - 1) * info -> max_entries + (*(int*)BlockPointers[Count - 1]);
+            SortPinnedBlocks(BlockPointers, EntriesforSorting, info -> max_entries, info -> entry_size, info -> attrType, meta -> attrLen);
+            for(int i = 0; i < Count; i++)
+            {
+                memcpy(BlockCopy, BlockPointers[i], BF_BLOCK_SIZE);
+                Error = BF_UnpinBlock(Buffers[i]);
+                Pinned[i] = 0;
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+                Error = BF_AllocateBlock(TempFileDesc[0], Buffers[i]);
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+                Pinned[i] = 1;
+                memcpy(BF_Block_GetData(Buffers[i]), BlockCopy, BF_BLOCK_SIZE);
+                BF_Block_SetDirty(Buffers[i]);
+                Error = BF_UnpinBlock(Buffers[i]);
+                Pinned[i] = 0;
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+            }
+        }
+        
+    }
     return ISAM_OK;
 }
 

@@ -4,6 +4,8 @@
 #include "record.h"
 #include "bf.h"
 
+#define ISAM_BUFFERS_FOR_SORTING 50
+
 /* Κωδικοί επιστροφής των συναρτήσεων του επιπέδου ISAM */
 typedef enum ISAM_ErrorCode {
   ISAM_OK,
