@@ -466,8 +466,160 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     return ISAM_OK;
 }
 
+
+
+// Helper functions 
+
+static ISAM_metadata *getMetadata(ISAM_info *info) {
+    return (ISAM_metadata *)(BF_Block_GetData(info->headerBlock) + 8);
+}
+
+// διαβάζει το πλήθος ζευγών ενός block (1ου ή 2ου επιπέδου)
+static int getBlockCount(ISAM_info *info, char *data) {
+    int count;
+    memcpy(&count, data + info->max_entries * info->entry_size, sizeof(int));
+    return count;
+}
+
+// επιστρέφει <0, 0, >0 ανάλογα με το αν key1 < key2, key1 == key2, key1 > key2
+static int compareKeys(ISAM_info *info, void *key1, void *key2) {
+    if (info->attrType == 0) {
+        int a;
+        int b;
+        memcpy(&a, key1, sizeof(int));
+        memcpy(&b, key2, sizeof(int));
+        if (a < b) {
+            return -1;
+        } if (a > b) {
+            return 1;
+        }
+        return 0;
+    }
+    return strcmp((char *)key1, (char *)key2);
+}
+
+// βρισκει που να ξεκινησει η σαρωση απο ποιο block του 1ου επιπεδου
+// -1 = error
+static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *value) {
+    ISAM_metadata *meta = getMetadata(info);
+    BF_ErrorCode file_code;
+
+    BF_Block *block;
+    BF_Block_Init(&block);
+
+    int start = 1;
+    int done = 0;
+
+    for (int i = 0; i < meta->dir_blocks && done == 0; i++) { // μέχρι να έχουμε δεί ολα τα blocks και βρουμε το σημειο που ψαχνουμε 
+        
+        file_code = BF_GetBlock(fileDesc, meta->dir_first_block + i, block); // στο επόμενο block του επιπέδου
+        
+        if (file_code != BF_OK) {
+            BF_PrintError(file_code);
+            BF_Block_Destroy(&block);
+            return -1; 
+        }
+
+        char *data = BF_Block_GetData(block);
+        int count = getBlockCount(info, data);
+
+        for (int slot = 0; slot < count && done == 0; slot++) {
+            char *entry = data + slot * info->entry_size;
+            int cmp = compareKeys(info, entry, value);
+
+            // το block ξεκινά πριν από την τιμή που ψάχνουμε,
+            if (cmp < 0 || (cmp == 0 && operation == GREATER_THAN)) {
+                memcpy(&start, entry + meta->attrLen, sizeof(int));
+            } else {
+                done = 1;
+            }
+        }
+
+        file_code = BF_UnpinBlock(block);
+        if (file_code != BF_OK) {
+            BF_PrintError(file_code);
+            BF_Block_Destroy(&block);
+            return -1;
+        }
+    }
+
+    BF_Block_Destroy(&block);
+    
+    return start;
+}
+
 ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
-    return ISAM_OK;
+    
+    if (IndexFileDesc < 0 || IndexFileDesc >= BF_MAX_OPEN_FILES || open_indexes[IndexFileDesc].headerBlock == NULL
+                    || value == NULL || retBlockID == NULL || operation < EQUAL || operation > GREATER_THAN) {
+        last_error = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    
+    BF_ErrorCode file_code;
+    ISAM_info *info = &open_indexes[IndexFileDesc];
+    ISAM_metadata *meta = getMetadata(info); 
+    
+    // δεν υπάρχει ενεργός iterator ή άλλαξε το operation ή το value --> νεά αναζήτηση
+    if (info->iterator_active == 0 || info->iterator_operation != operation
+            || compareKeys(info, info->iterator_value, value) != 0) {
+        info->iterator_active = 1;
+        info->iterator_operation = operation;
+    
+        // το value αντιγράφεται όσο χρειάζεται γιατί ένα string μπορεί να είναι πιο μικρό από το attrLen
+        if (info->attrType == 0) {
+            memcpy(info->iterator_value, value, sizeof(int));
+        } else {
+            strncpy(info->iterator_value, (char *)value, sizeof(info->iterator_value) - 1);
+            info->iterator_value[sizeof(info->iterator_value) - 1] = '\0';
+        }
+
+        info->iterator_block = 1;
+        info->iterator_slot = 0;
+
+        // το 2ο επίπεδο δείχνει από πού να ξεκινήσουμε (σε sorted)
+        // (το LESS_THAN ξεκινά πάντα από την αρχή)
+        if (meta->is_sorted == 1 && operation != LESS_THAN) {
+            int start = findStartBlock(IndexFileDesc, info, operation, value);
+            if (start == -1) {  
+                info->iterator_active = 0;
+                last_error = ISAM_ERROR;
+                return ISAM_ERROR;
+            } 
+         info->iterator_block = start;
+        }
+    }
+
+    BF_Block *block;
+    BF_Block_Init(&block);
+
+    int finished = 0;
+    
+    while (info->iterator_block <= meta->last_block_id) {
+        
+        file_code = BF_GetBlock(IndexFileDesc, info->iterator_block, block);
+        if (file_code != BF_OK) {
+            BF_PrintError(file_code);
+            BF_Block_Destroy(&block);
+            last_error = ISAM_ERROR;
+            return ISAM_ERROR;
+        }
+
+
+
+    }
+    
+    
+    // ΘΑ ΤΟ ΣΥΝΕΧΙΣΩ ΑΥΡΙΟ
+    
+
+
+
+    // δεν υπάρχει άλλο ταίριασμα και κάνουμε reset τον iterator
+    info->iterator_active = 0;
+    last_error = ISAM_EOVAL;
+    
+    return ISAM_EOVAL;
 }
 
 void ISAM_PrintError(char *ErrorString) {
