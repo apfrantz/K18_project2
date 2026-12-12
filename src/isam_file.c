@@ -716,7 +716,7 @@ static int compareKeys(ISAM_info *info, void *key1, void *key2) {
     return strcmp((char *)key1, (char *)key2);
 }
 
-// βρισκει που να ξεκινησει η σαρωση απο ποιο block του 1ου επιπεδου
+// βρίσκει που να ξεκινήσει η σάρωση από ποιό block του 1ου επιπέδου
 // -1 = error
 static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *value) {
     ISAM_metadata *meta = getMetadata(info);
@@ -822,16 +822,58 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
             LastError = ISAM_ERROR;
             return ISAM_ERROR;
         }
+        
+        char *data = BF_Block_GetData(block);
+        int count = getBlockCount(info, data);
 
+        while (info->iterator_slot < count && finished == 0) { // όλα τα blocks ή το βρήκα 
+            char *entry = data + info->iterator_slot * info->entry_size;
+            int cmp = compareKeys(info, entry, value);
 
+            // ο iterator προχωρά πριν επιστρέψουμε (ώστε η επόμενη κλήση να συνεχίσει από την επόμενη θέση)
+            info->iterator_slot++;
 
+            if ((operation == EQUAL && cmp == 0) ||
+                (operation == LESS_THAN && cmp < 0) ||
+                (operation == GREATER_THAN && cmp > 0)) {
+                memcpy(retBlockID, entry + meta->attrLen, sizeof(int));
+
+                file_code = BF_UnpinBlock(block);
+                if (file_code != BF_OK) {
+                    BF_PrintError(file_code);
+                    BF_Block_Destroy(&block);
+                    last_error = ISAM_ERROR;
+                    return ISAM_ERROR;
+                }
+
+                BF_Block_Destroy(&block);
+                return ISAM_OK;
+            }
+
+            // αν είναι sorted δεν μπορεί να υπάρχει άλλο ταίριασμα παρακάτω
+            if (meta->is_sorted == 1 &&
+                ((operation == EQUAL && cmp > 0) || (operation == LESS_THAN && cmp >= 0))) {
+                finished = 1;
+            }
+        }
+
+        file_code = BF_UnpinBlock(block);
+        if (file_code != BF_OK) {
+            BF_PrintError(file_code);
+            BF_Block_Destroy(&block);
+            last_error = ISAM_ERROR;
+            return ISAM_ERROR;
+        }
+
+        if (finished == 1) {
+            info->iterator_block = meta->last_block_id + 1;
+        } else {
+            info->iterator_block++;
+            info->iterator_slot = 0;
+        }
     }
     
-    
-    // ΘΑ ΤΟ ΣΥΝΕΧΙΣΩ ΑΥΡΙΟ
-    
-
-
+    BF_Block_Destroy(&block);
 
     // δεν υπάρχει άλλο ταίριασμα και κάνουμε reset τον iterator
     info->iterator_active = 0;
