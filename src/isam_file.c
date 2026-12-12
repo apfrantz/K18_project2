@@ -695,7 +695,7 @@ static ISAM_metadata *getMetadata(ISAM_info *info) {
 // διαβάζει το πλήθος ζευγών ενός block (1ου ή 2ου επιπέδου)
 static int getBlockCount(ISAM_info *info, char *data) {
     int count;
-    memcpy(&count, data + info->max_entries * info->entry_size, sizeof(int));
+    memcpy(&count, data, sizeof(int));
     return count;
 }
 
@@ -713,7 +713,7 @@ static int compareKeys(ISAM_info *info, void *key1, void *key2) {
         }
         return 0;
     }
-    return strcmp((char *)key1, (char *)key2);
+    return strncmp((char *)key1, (char *)key2, getMetadata(info)->attrLen);
 }
 
 // βρίσκει που να ξεκινήσει η σάρωση από ποιό block του 1ου επιπέδου
@@ -742,7 +742,7 @@ static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *va
         int count = getBlockCount(info, data);
 
         for (int slot = 0; slot < count && done == 0; slot++) {
-            char *entry = data + slot * info->entry_size;
+            char *entry = data + sizeof(int) + slot * info->entry_size;
             int cmp = compareKeys(info, entry, value);
 
             // το block ξεκινά πριν από την τιμή που ψάχνουμε,
@@ -804,7 +804,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
                 LastError = ISAM_ERROR;
                 return ISAM_ERROR;
             } 
-         info->iterator_block = start;
+            info->iterator_block = start;
         }
     }
 
@@ -827,7 +827,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         int count = getBlockCount(info, data);
 
         while (info->iterator_slot < count && finished == 0) { // όλα τα blocks ή το βρήκα 
-            char *entry = data + info->iterator_slot * info->entry_size;
+            char *entry = data + sizeof(int) + info->iterator_slot * info->entry_size;
             int cmp = compareKeys(info, entry, value);
 
             // ο iterator προχωρά πριν επιστρέψουμε (ώστε η επόμενη κλήση να συνεχίσει από την επόμενη θέση)
@@ -842,7 +842,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
                 if (file_code != BF_OK) {
                     BF_PrintError(file_code);
                     BF_Block_Destroy(&block);
-                    last_error = ISAM_ERROR;
+                    LastError = ISAM_ERROR;
                     return ISAM_ERROR;
                 }
 
@@ -861,7 +861,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         if (file_code != BF_OK) {
             BF_PrintError(file_code);
             BF_Block_Destroy(&block);
-            last_error = ISAM_ERROR;
+            LastError = ISAM_ERROR;
             return ISAM_ERROR;
         }
 
