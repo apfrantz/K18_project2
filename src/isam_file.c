@@ -270,6 +270,14 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     return ISAM_OK;
 }
 
+typedef struct RunCursor {
+    int CurrentBlock;
+    int EndBlock;
+    int CurrentSlot;
+    int NumberofEntries;
+    char *Data;
+} RunCursor;
+
 static int CompareEntries(const char *a, const char *b, int attrType, int attrLen){
     if(attrType == 0)
     {
@@ -336,8 +344,12 @@ static ISAM_ErrorCode Cleanup(BF_Block **Buffers, int *Pinned, int TempFileDesc[
             remove(TempName[i]);
         }
     }
-    LastError = ISAM_ERROR;
-    return ISAM_ERROR;
+    if(Error != BF_OK)
+    {
+        LastError = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    return ISAM_OK;
 }
 
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
@@ -417,7 +429,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
         }
         char BlockCopy[BF_BLOCK_SIZE];
-        for(int StartBlock = 1; StartBlock < TotalBlocks; StartBlock += ISAM_BUFFERS_FOR_SORTING)
+        for(int StartBlock = 1; StartBlock <= TotalBlocks; StartBlock += ISAM_BUFFERS_FOR_SORTING)
         {
             int Count = TotalBlocks - StartBlock + 1;
             if(Count > ISAM_BUFFERS_FOR_SORTING)
@@ -426,7 +438,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             }
             for(int i = 0; i < Count; i++)
             {
-                Error = BF_GetBlock(TempFileDesc[0], StartBlock + i, Buffers[i]);
+                Error = BF_GetBlock(IndexFileDesc, StartBlock + i, Buffers[i]);
                 if(Error != BF_OK)
                 {
                     return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
@@ -461,11 +473,217 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                 }
             }
         }
-        
+        int K = ISAM_BUFFERS_FOR_SORTING - 1;
+        int RunSize = ISAM_BUFFERS_FOR_SORTING;
+        int SourceIndex = 0;
+        RunCursor Runs[K];
+        while(RunSize < TotalBlocks)
+        {
+            int DestinationIndex = 1 - SourceIndex;
+            int IsFinalPass = RunSize * K < TotalBlocks ? 0: 1;
+            if(IsFinalPass == 0)
+            {
+                remove(TempName[DestinationIndex]);
+                Error = BF_CreateFile(TempName[DestinationIndex]);
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+                Error = BF_OpenFile(TempName[DestinationIndex], &TempFileDesc[DestinationIndex]);
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+            }
+            int OutputBlockID = 0, OutputSlot = 0;
+            char *OutputData = NULL;
+            for(int GroupStart = 0; GroupStart < TotalBlocks; GroupStart += K * RunSize)
+            {
+                int ActiveRuns = 0;
+                for(int i = 0; i < K; i++)
+                {
+                    int Start = GroupStart + i * RunSize;
+                    if(Start >= TotalBlocks)
+                    {
+                        break;
+                    }
+                    Runs[i].CurrentBlock = Start;
+                    Runs[i].EndBlock = (Start + RunSize > TotalBlocks)? TotalBlocks: Start + RunSize;
+                    Runs[i].CurrentSlot = 0;
+                    ActiveRuns++;
+                }
+                /* κάνουμε pin το πρώτο block κάθε ενεργού run */
+                for(int i = 0; i < ActiveRuns; i++)
+                {
+                    Error = BF_GetBlock(TempFileDesc[SourceIndex], Runs[i].CurrentBlock, Buffers[i]);
+                    if(Error != BF_OK)
+                    {
+                        return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                    }
+                    Pinned[i] = 1;
+                    Runs[i].Data = BF_Block_GetData(Buffers[i]);
+                    Runs[i].NumberofEntries = *(int*)Runs[i].Data;
+                }
+                while(1)
+                {
+                    int BestRun = -1;
+                    char *BestKey = NULL;
+                    for(int i = 0; i < ActiveRuns; i++)
+                    {
+                        if(Runs[i].CurrentSlot < Runs[i].NumberofEntries)
+                        {
+                            char *CandidateKey = Runs[i].Data + 4 + Runs[i].CurrentSlot * info -> entry_size;
+                            if(BestRun == -1 || CompareEntries(CandidateKey, BestKey, info -> attrType, meta -> attrLen) < 0)
+                            {
+                                BestRun = i;
+                                BestKey = CandidateKey;
+                            }
+                        }
+                    }
+                    /* αν εξαντλήθηκαν όλα τα runs της ομάδας */
+                    if(BestRun == -1)
+                    {
+                        break;
+                    }
+                    /* αν χρειαστεί νέο output block */
+                    if(OutputSlot == 0)
+                    {
+                        if(IsFinalPass == 1)
+                        {
+                            Error = BF_GetBlock(IndexFileDesc, OutputBlockID + 1, Buffers[K]);
+                        }
+                        else
+                        {
+                            Error = BF_AllocateBlock(TempFileDesc[DestinationIndex], Buffers[K]);
+                        }
+                        if(Error != BF_OK)
+                        {
+                            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                        }
+                        Pinned[K] = 1;
+                        OutputData = BF_Block_GetData(Buffers[K]);
+                    }
+                    /* αντιγραφή της μικρότερης εγγραφής στο Output block */
+                    char *DestinationEntry = OutputData + 4 + OutputSlot *info -> entry_size;
+                    memcpy(DestinationEntry, BestKey, info -> entry_size);
+                    OutputSlot++;
+                    if(OutputSlot == info -> max_entries)
+                    {
+                        *(int*)OutputData = OutputSlot;
+                        BF_Block_SetDirty(Buffers[K]);
+                        Error = BF_UnpinBlock(Buffers[K]);
+                        Pinned[K] = 0;
+                        if(Error != BF_OK)
+                        {
+                            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                        }
+                        OutputBlockID++;
+                        OutputSlot = 0;
+                    }
+                    /* προχωράμε τον δείκτη στο run από όπου πήραμε την εγγραφή */
+                    Runs[BestRun].CurrentSlot++;
+                    if(Runs[BestRun].CurrentSlot == Runs[BestRun].NumberofEntries)
+                    {
+                        Error = BF_UnpinBlock(Buffers[BestRun]);
+                        Pinned[BestRun] = 0;
+                        if(Error != BF_OK)
+                        {
+                            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                        }
+                        Runs[BestRun].CurrentBlock++;
+                        if(Runs[BestRun].CurrentBlock < Runs[BestRun].EndBlock)
+                        {
+                            Error = BF_GetBlock(TempFileDesc[SourceIndex], Runs[BestRun].CurrentBlock, Buffers[BestRun]);
+                            if(Error != BF_OK)
+                            {
+                                return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                            }
+                            Pinned[BestRun] = 1;
+                            Runs[BestRun].Data = BF_Block_GetData(Buffers[BestRun]);
+                            Runs[BestRun].NumberofEntries = *(int*)Runs[BestRun].Data;
+                            Runs[BestRun].CurrentSlot = 0;
+                        }
+                    }
+                }
+            }
+            /* αν έμεινε μισογεμάτο το output block στο τέλος του περάσματος */
+            if(OutputSlot > 0)
+            {
+                *(int*)OutputData = OutputSlot;
+                BF_Block_SetDirty(Buffers[K]);
+                Error = BF_UnpinBlock(Buffers[K]);
+                Pinned[K] = 0;
+                if(Error != BF_OK)
+                {
+                    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+                }
+            }
+            Error = BF_CloseFile(TempFileDesc[SourceIndex]);
+            if(Error != BF_OK)
+            {
+                return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+            }
+            remove(TempName[SourceIndex]);
+            TempFileDesc[SourceIndex] = -1;
+            RunSize *= K;
+            if(IsFinalPass == 0)
+            {
+                SourceIndex = DestinationIndex;
+            }
+        }
     }
-    return ISAM_OK;
+    int DirBlocksCount = 0, DirSlot = 0;
+    char *DirData = NULL;
+    for(int BlockID = 1; BlockID <= TotalBlocks; BlockID++)
+    {
+        Error = BF_GetBlock(IndexFileDesc, BlockID, Buffers[0]);
+        if(Error != BF_OK)
+        {
+            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+        }
+        Pinned[0] = 1;
+        char *Level1Data = BF_Block_GetData(Buffers[0]);
+        if(DirSlot == 0)
+        {
+            Error = BF_AllocateBlock(IndexFileDesc, Buffers[1]);
+            if(Error != BF_OK)
+            {
+                return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+            }
+            Pinned[1] = 1;
+            DirData = BF_Block_GetData(Buffers[1]);
+            DirBlocksCount++;
+        }
+        char *DirEntry = DirData + 4 + DirSlot * info -> entry_size;
+        memcpy(DirEntry, Level1Data + 4, meta -> attrLen);
+        memcpy(DirEntry + meta -> attrLen, &BlockID, sizeof(int));
+        DirSlot++;
+        Error = BF_UnpinBlock(Buffers[0]);
+        Pinned[0] = 0;
+        if(Error != BF_OK)
+        {
+            return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+        }
+        if(DirSlot == info -> max_entries || BlockID == TotalBlocks)
+        {
+            *(int*)DirData = DirSlot;
+            BF_Block_SetDirty(Buffers[1]);
+            Error = BF_UnpinBlock(Buffers[1]);
+            Pinned[1] = 0;
+            if(Error != BF_OK)
+            {
+                return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
+            }
+            DirSlot = 0;
+        }
+    }
+    meta -> dir_first_block = TotalBlocks + 1;
+    meta -> dir_blocks = DirBlocksCount;
+    meta -> is_sorted = 1;
+    info -> iterator_active = 0;
+    BF_Block_SetDirty(info -> headerBlock);
+    return Cleanup(Buffers, Pinned, TempFileDesc, TempName, BF_OK);
 }
-
 
 
 // Helper functions 
