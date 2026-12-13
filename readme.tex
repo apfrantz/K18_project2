@@ -53,15 +53,18 @@
 \maketitle
 
 
+\vspace{-0.5cm}
+\subsection*{1. Πώς είναι οργανωμένο το αρχείο .isam}
+\vspace{0.2cm}
 
-Φτιάξαμε ένα ευρετήριο ISAM 2 επιπέδων. Κάθε ευρετήριο είναι ένα αρχείο με όνομα \texttt{fileName-attrName.isam} και κρατάει ζεύγη [κλειδί, blockid], όπου το blockid είναι το block του αρχείου δεδομένων (της Άσκησης 1) που έχει την εγγραφή με αυτό το κλειδί. Τα δύο επίπεδα και τα μεταδεδομένα είναι μέσα στο ίδιο αρχείο.
+Το ευρετήριο είναι ένα αρχείο που αποτελείται από blocks των 512 bytes (\texttt{BF\_BLOCK\_SIZE}). Κρατάει ζεύγη [κλειδί, blockid], όπου το blockid είναι το block του αρχείου δεδομένων που έχει την εγγραφή με αυτό το κλειδί. Το block 0 κρατάει πληροφορίες για το ίδιο το αρχείο, και τα υπόλοιπα blocks είναι το 1ο και το 2ο επίπεδο του ISAM.
 
 \vspace{+0.1cm}
 \begin{itemize}
 
     \item \noindent\underline{Μέγεθος ενός ζεύγους και πλήθος ζευγών ανά block:}
 
-    Κάθε ζεύγος έχει το κλειδί (\texttt{attrLen} bytes) και το blockid (ένας \texttt{int}, 4 bytes), άρα $\texttt{entry\_size} = \texttt{attrLen} + 4$. Σε κάθε block γράφουμε πρώτα το \texttt{count} (πόσα ζεύγη έχει το block, 4 bytes στα bytes 0--3) και μετά τα ζεύγη από το byte 4. Άρα χωράνε $\texttt{max\_entries} = \lfloor (512 - 4) / \texttt{entry\_size} \rfloor$ ζεύγη:
+    Κάθε ζεύγος έχει το κλειδί (\texttt{attrLen} bytes) και το blockid (ένας \texttt{int}, 4 bytes), άρα $\texttt{entry\_size} = \texttt{attrLen} + 4$. Σε κάθε block βάζουμε πρώτα το \texttt{count} (πόσα ζεύγη έχει το block, 4 bytes στα bytes 0--3) και μετά τα ζεύγη από το byte 4. Άρα χωράνε $\texttt{max\_entries} = \lfloor (512 - 4) / \texttt{entry\_size} \rfloor$ ζεύγη:
 
     \vspace{-0.2cm}
     \begin{center}
@@ -74,11 +77,11 @@
     \end{tabular}
     \end{center}
     \vspace{-0.2cm}
-    Στον κώδικα τα νούμερα αυτά δεν είναι γραμμένα σταθερά, τα υπολογίζει η \texttt{ISAM\_OpenIndexFile} από το \texttt{attrLen}. Και τα δύο επίπεδα έχουν την ίδια διάταξη (\texttt{count} και μετά ζεύγη), άρα τα διαβάζουν οι ίδιες βοηθητικές συναρτήσεις.
+    Στον κώδικα δεν γράψαμε αυτά τα νούμερα σταθερά, τα υπολογίζει η \texttt{ISAM\_OpenIndexFile} από το \texttt{attrLen}. Η ίδια διάταξη (\texttt{count} και μετά ζεύγη) ισχύει και για τα δύο επίπεδα.
 
     \item\underline{Περιεχόμενα του block 0:}
 
-    Στα bytes 0--7 γράφουμε το string \texttt{ISAMFILE} (8 χαρακτήρες), ώστε να ξέρουμε ότι το αρχείο είναι ευρετήριο ISAM. Από το byte 8 ξεκινάει η δομή \texttt{ISAM\_metadata} (\texttt{attrName[20]} και 5 ακέραιοι, δηλαδή 40 bytes, άρα bytes 8--47). Τα υπόλοιπα bytes είναι μηδενικά.
+    Στα bytes 0--7 γράφουμε το string \texttt{ISAMFILE} (8 χαρακτήρες), ώστε να ξέρουμε ότι το αρχείο είναι ευρετήριο ISAM. Από το byte 8 ξεκινάει η δομή \texttt{ISAM\_metadata}: το \texttt{attrName[20]} και 5 ακέραιοι, δηλαδή 40 bytes (bytes 8--47). Τα υπόλοιπα bytes του block 0 είναι μηδενικά.
 
     \vspace{-0.2cm}
     \begin{center}
@@ -91,7 +94,7 @@
 
     \item\underline{1ο και 2ο επίπεδο:}
 
-    Τα blocks $1 \ldots \texttt{last\_block\_id}$ είναι το \textbf{1ο επίπεδο} και έχουν ζεύγη [κλειδί, blockid του αρχείου δεδομένων]. Μετά την ταξινόμηση, τα blocks που ακολουθούν το τελευταίο του 1ου επιπέδου είναι το \textbf{2ο επίπεδο} (directory). Κάθε ζεύγος εκεί είναι [το πρώτο κλειδί ενός block του 1ου επιπέδου, ο αριθμός αυτού του block]. Το \texttt{dir\_first\_block} και το \texttt{dir\_blocks} στα μεταδεδομένα λένε πού αρχίζει το 2ο επίπεδο και πόσα blocks έχει.
+    Τα blocks $1 \ldots \texttt{last\_block\_id}$ είναι το \textbf{1ο επίπεδο}, με τα ζεύγη [κλειδί, blockid του αρχείου δεδομένων]. Μετά την ταξινόμηση, τα blocks που ακολουθούν είναι το \textbf{2ο επίπεδο} (directory). Κάθε ζεύγος εκεί είναι [το πρώτο κλειδί ενός block του 1ου επιπέδου, ο αριθμός αυτού του block]. Το \texttt{dir\_first\_block} και το \texttt{dir\_blocks} στα μεταδεδομένα λένε πού αρχίζει το 2ο επίπεδο και πόσα blocks έχει.
 
     \vspace{-0.2cm}
     \begin{center}
@@ -108,14 +111,14 @@
 \subsection*{2. Οι δομές ISAM\_metadata και ISAM\_info}
 \vspace{0.2cm}
 
-Τα \textbf{μόνιμα} στοιχεία είναι στο block 0, στην \texttt{ISAM\_metadata}: \texttt{attrName}, \texttt{attrLen}, \texttt{last\_block\_id} (τελευταίο block του 1ου επιπέδου), \texttt{is\_sorted}, \texttt{dir\_first\_block} και \texttt{dir\_blocks}. Τα διαβάζουμε και τα αλλάζουμε μέσω δείκτη μέσα στο pinned block 0, και μετά κάνουμε \texttt{BF\_Block\_SetDirty}.
+Τα στοιχεία που πρέπει να μείνουν στον δίσκο είναι στο block 0, στην \texttt{ISAM\_metadata}: το \texttt{attrName}, το \texttt{attrLen}, το \texttt{last\_block\_id} (τελευταίο block του 1ου επιπέδου), το \texttt{is\_sorted}, το \texttt{dir\_first\_block} και το \texttt{dir\_blocks}. Τα διαβάζουμε και τα αλλάζουμε με έναν δείκτη μέσα στο pinned block 0, και μετά κάνουμε \texttt{BF\_Block\_SetDirty}.
 
-Οι συναρτήσεις παίρνουν μόνο το \texttt{IndexFileDesc}, άρα κρατάμε και στη RAM τα στοιχεία κάθε ανοιχτού ευρετηρίου, με τον ίδιο τρόπο όπως στην Άσκηση 1: στατικός πίνακας \texttt{OpenFiles[BF\_MAX\_OPEN\_FILES]} με δείκτη το \texttt{fileDesc} που δίνει το BF. Μια θέση είναι ελεύθερη όταν το \texttt{headerBlock} της είναι \texttt{NULL}. Κάθε θέση είναι μια \texttt{ISAM\_info}, που έχει:
+Οι συναρτήσεις παίρνουν μόνο το \texttt{IndexFileDesc}, και κρατάμε στη RAM τα στοιχεία κάθε ανοιχτού ευρετηρίου που είναι: Ένας στατικός πίνακα \texttt{OpenFiles[BF\_MAX\_OPEN\_FILES]} με δείκτη το \texttt{fileDesc} που μας δίνει το BF. Μια θέση είναι ελεύθερη όταν το \texttt{headerBlock} της είναι \texttt{NULL}. Κάθε θέση είναι μια \texttt{ISAM\_info}, που έχει:
 \vspace{0.1cm}
 \begin{itemize}
     \item \texttt{fileDesc} και \texttt{headerBlock}: το αναγνωριστικό ανοίγματος και ο δείκτης του block 0, που μένει pinned όσο το αρχείο είναι ανοιχτό.
     \item \texttt{fileName}: για να ελέγχει η \texttt{ISAM\_DestroyIndex} αν το αρχείο είναι ανοιχτό.
-    \item \texttt{attrType}, \texttt{entry\_size} και \texttt{max\_entries}: ο τύπος του κλειδιού (ακέραιος ή string), το μέγεθος ενός ζεύγους και πόσα ζεύγη χωράνε σε ένα block.
+    \item \texttt{attrType}, \texttt{entry\_size}, \texttt{max\_entries}: ο τύπος του κλειδιού (ακέραιος ή string), το μέγεθος ενός ζεύγους και πόσα ζεύγη χωράνε σε ένα block.
     \item \texttt{iterator\_active}, \texttt{iterator\_operation}, \texttt{iterator\_value}, \texttt{iterator\_block}, \texttt{iterator\_slot}: η κατάσταση του iterator της \texttt{ISAM\_GetNextEntry}.
 \end{itemize}
 
@@ -126,17 +129,17 @@
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_CreateIndex:}}
 
-Φτιάχνει το όνομα \texttt{fileName-attrName.isam} με \texttt{snprintf} (αν δεν χωράει στα 100 bytes, επιστρέφει σφάλμα). Αν το αρχείο υπάρχει ήδη, η \texttt{BF\_CreateFile} δίνει σφάλμα και επιστρέφουμε \texttt{ISAM\_ERROR}. Αλλιώς δεσμεύει το block 0, το μηδενίζει, γράφει \texttt{ISAMFILE}, το \texttt{attrName} και το \texttt{attrLen}. Τα υπόλοιπα πεδία (\texttt{last\_block\_id}, \texttt{is\_sorted}, \ldots) μένουν 0.
+Φτιάχνει το όνομα \texttt{fileName-attrName.isam} με \texttt{snprintf} (αν δεν χωράει στα 100 bytes, επιστρέφει σφάλμα). Αν το αρχείο υπάρχει ήδη, η \texttt{BF\_CreateFile} δίνει σφάλμα και επιστρέφουμε \texttt{ISAM\_ERROR}. Αλλιώς το ανοίγει, δεσμεύει το block 0, το μηδενίζει και γράφει μέσα \texttt{ISAMFILE}, το \texttt{attrName} και το \texttt{attrLen}. Τα υπόλοιπα πεδία (\texttt{last\_block\_id}, \texttt{is\_sorted}, \ldots) μένουν 0. Μετά το κάνει dirty, unpin και κλείνει το αρχείο.
 
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_DestroyIndex:}}
 
-Ψάχνει στον πίνακα \texttt{OpenFiles} αν το αρχείο είναι ανοιχτό. Αν είναι, δεν το σβήνει (όπως ζητάει η εκφώνηση) και επιστρέφει σφάλμα. Αλλιώς το διαγράφει με \texttt{remove}.
+Ψάχνει στον πίνακα \texttt{OpenFiles} αν το αρχείο είναι ανοιχτό. Αν είναι, δεν το σβήνει (όπως λέει η εκφώνηση) και επιστρέφει σφάλμα. Αλλιώς το διαγράφει με \texttt{remove}.
 
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_OpenIndexFile:}}
 
-Ανοίγει το αρχείο και φέρνει το block 0. Αν δεν ξεκινάει με \texttt{ISAMFILE}, δεν είναι ευρετήριο ISAM, οπότε τυπώνουμε μήνυμα, καθαρίζουμε (unpin, destroy, close) και επιστρέφουμε \texttt{ISAM\_ERROR}. Αλλιώς γεμίζουμε την \texttt{ISAM\_info}: το όνομα του αρχείου, τον τύπο του κλειδιού (\texttt{id} και \texttt{postcode} είναι ακέραιοι, τα υπόλοιπα strings), το \texttt{entry\_size} και το \texttt{max\_entries}. Το block 0 \textbf{δεν} γίνεται unpin εδώ, μένει pinned μέχρι το κλείσιμο.
+Ανοίγει το αρχείο και φέρνει το block 0. Αν δεν ξεκινάει με \texttt{ISAMFILE}, (δεν είναι ευρετήριο ISAM) τυπώνουμε μήνυμα, καθαρίζουμε (unpin, destroy, close) και επιστρέφουμε \texttt{ISAM\_ERROR}. Αλλιώς γεμίζουμε την \texttt{ISAM\_info}: το όνομα του αρχείου, τον τύπο του κλειδιού (\texttt{id} και \texttt{postcode} είναι ακέραιοι, τα υπόλοιπα strings), το \texttt{entry\_size} και το \texttt{max\_entries}. Το block 0 \textbf{δεν} γίνεται unpin εδώ, μένει pinned μέχρι το κλείσιμο.
 
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_CloseIndexFile:}}
@@ -146,7 +149,7 @@
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_InsertEntry:}}
 
-Προσθέτει το ζεύγος στο τέλος του 1ου επιπέδου. Φέρνει το τελευταίο block και αν δεν είναι γεμάτο, γράφει το ζεύγος στην επόμενη θέση και αυξάνει το \texttt{count}. Αλλιώς δεσμεύει καινούριο block, γράφει το ζεύγος στη θέση 0 και ενημερώνει το \texttt{last\_block\_id} (το block 0 γίνεται dirty). Αν το ευρετήριο είναι ήδη ταξινομημένο, δεν κάνει εισαγωγή και επιστρέφει \texttt{ISAM\_ERROR}, γιατί το ISAM είναι στατική δομή.
+Φέρνει το τελευταίο block του 1ου επιπέδου και διαβάζει το \texttt{count} του. Αν χωράει άλλο ζεύγος, το γράφει στη θέση \texttt{count} και αυξάνει το \texttt{count} κατά ένα. Αν το block είναι γεμάτο (ή δεν υπάρχει ακόμα κανένα), δεσμεύει καινούριο, γράφει το ζεύγος στη θέση 0 και ενημερώνει το \texttt{last\_block\_id} (το block 0 γίνεται dirty). Έτσι το ζεύγος μπαίνει πάντα στο τέλος. Αν το ευρετήριο είναι ήδη ταξινομημένο, δεν κάνει εισαγωγή και επιστρέφει \texttt{ISAM\_ERROR}, γιατί το ISAM είναι στατική δομή.
 
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_SortAscending:}}
@@ -158,12 +161,12 @@
     \item $N > B$ (external sorting): \emph{Φάση 1:} διαβάζουμε $B$ blocks τη φορά, τα ταξινομούμε επί τόπου και τα γράφουμε σε ένα προσωρινό αρχείο, έτσι προκύπτουν ταξινομημένα runs των $B$ blocks. \emph{Φάση 2:} συγχωνεύουμε $K = B-1$ runs τη φορά, με $K$ buffers εισόδου (ένα για κάθε run) και 1 buffer εξόδου, δηλαδή $B$ pinned blocks συνολικά. Σε κάθε πέρασμα το μέγεθος του run πολλαπλασιάζεται επί $K$. Τα ενδιάμεσα runs γράφονται εναλλάξ σε δύο προσωρινά αρχεία, και στο τελευταίο πέρασμα η έξοδος γράφεται κατευθείαν πίσω στα blocks του ευρετηρίου.
 \end{itemize}
 \vspace{0.1cm}
-Έπειτα φτιάχνουμε το 2ο επίπεδο: για κάθε block του 1ου επιπέδου παίρνουμε το πρώτο του κλειδί και τον αριθμό του, και τα γράφουμε σε καινούρια blocks μετά το \texttt{last\_block\_id}. Τέλος ενημερώνουμε τα μεταδεδομένα (\texttt{is\_sorted = 1}, \texttt{dir\_first\_block}, \texttt{dir\_blocks}). Ποτέ δεν είναι pinned περισσότερα από $B$ blocks (στη δημιουργία του directory είναι μόνο 2), χωρίς να μετράει το block 0.
+Έπειτα φτιάχνουμε το 2ο επίπεδο: για κάθε block του 1ου επιπέδου παίρνουμε το πρώτο του κλειδί και τον αριθμό του, και τα γράφουμε σε καινούρια blocks μετά το \texttt{last\_block\_id}. Τέλος ενημερώνουμε τα μεταδεδομένα (\texttt{is\_sorted = 1}, \texttt{dir\_first\_block}, \texttt{dir\_blocks}). Ποτέ δεν είναι pinned περισσότερα από $B$ blocks (στη δημιουργία του 2ου επιπέδου είναι μόνο 2), χωρίς να μετράει το block 0.
 
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_GetNextEntry:}}
 
-Επιστρέφει σε κάθε κλήση το επόμενο blockid του αρχείου δεδομένων, από ζεύγος που ικανοποιεί τη συνθήκη (\texttt{EQUAL}, \texttt{LESS\_THAN} ή \texttt{GREATER\_THAN}). Ο iterator θυμάται στην \texttt{ISAM\_info} το operation, την τιμή και το επόμενο σημείο (block, θέση). Μια νέα αναζήτηση ξεκινάει όταν αλλάξει η τιμή ή το operation, ή μετά από \texttt{ISAM\_EOVAL}. Διαφορετικά συνεχίζει από όπου σταμάτησε. Όπως στην Άσκηση 1, προχωράμε τη θέση \emph{πριν} επιστρέψουμε, ώστε η επόμενη κλήση να μην ξαναβρεί το ίδιο ζεύγος.
+Επιστρέφει σε κάθε κλήση το επόμενο blockid του αρχείου δεδομένων, από ζεύγος που ικανοποιεί τη συνθήκη (\texttt{EQUAL}, \texttt{LESS\_THAN} ή \texttt{GREATER\_THAN}). Ο iterator θυμάται στην \texttt{ISAM\_info} το operation, την τιμή και το επόμενο σημείο (block, θέση), άρα μένουν ανάμεσα στις κλήσεις. Μια νέα αναζήτηση ξεκινάει όταν αλλάξει η τιμή ή το operation, ή μετά από \texttt{ISAM\_EOVAL}. Διαφορετικά συνεχίζει από όπου σταμάτησε. Όπως στην Άσκηση 1, προχωράμε τη θέση \emph{πριν} επιστρέψουμε, ώστε η επόμενη κλήση να μην ξαναβρεί το ίδιο ζεύγος.
 \vspace{0.1cm}
 \begin{itemize}
     \item \underline{Αταξινόμητο ευρετήριο:} σαρώνει σειριακά όλα τα blocks του 1ου επιπέδου.
@@ -175,16 +178,16 @@
 \vspace{0.12cm}
 \noindent\underline{\textbf{ISAM\_PrintError και ISAM\_Close:}}
 
-Το τελευταίο σφάλμα κρατιέται σε global μεταβλητή (\texttt{LastError}). Η \texttt{ISAM\_PrintError("foo")} τυπώνει στο \texttt{stderr} κάτι σαν ``foo: operation failed'', ανάλογα με τον κωδικό. Η \texttt{ISAM\_Close} κλείνει όσα ευρετήρια έχουν μείνει ανοιχτά.
+Το τελευταίο σφάλμα κρατιέται σε μια global μεταβλητή (\texttt{LastError}). Η \texttt{ISAM\_PrintError("foo")} τυπώνει στο \texttt{stderr} κάτι σαν ``foo: operation failed'', ανάλογα με τον κωδικό. Η \texttt{ISAM\_Close} κλείνει όσα ευρετήρια έχουν μείνει ανοιχτά.
 
 \vspace{0.45cm}
 \subsection*{4. Σημεία που προσέξαμε:}
 \vspace{0.2cm}
 
 \begin{itemize}
-    \item \textbf{Προσωρινά αρχεία για τα runs.} Η εκφώνηση αφήνει να επιλέξουμε αν θα γράφουμε τα ενδιάμεσα runs στο τέλος του .isam ή σε προσωρινά αρχεία. Επιλέξαμε \textbf{προσωρινά αρχεία} (\texttt{Temp\_Sort0\_<fd>.bf} και \texttt{Temp\_Sort1\_<fd>.bf}), που φτιάχνονται και διαβάζονται μέσω του BF και διαγράφονται στο τέλος της ταξινόμησης (και σε περίπτωση σφάλματος). Έτσι το αρχείο .isam δεν μεγαλώνει με ενδιάμεσα δεδομένα και, αν κάτι πάει στραβά, δεν μένουν σκουπίδια μέσα του.
+    \item Η εκφώνηση αφήνει να επιλέξουμε αν θα γράφουμε τα ενδιάμεσα runs της ταξινόμησης στο τέλος του .isam ή σε προσωρινά αρχεία. Επιλέξαμε \textbf{προσωρινά αρχεία} (\texttt{Temp\_Sort0\_<fd>.bf} και \texttt{Temp\_Sort1\_<fd>.bf}), που φτιάχνονται και διαβάζονται μέσω του BF και διαγράφονται στο τέλος της ταξινόμησης (και σε περίπτωση σφάλματος). Έτσι το αρχείο .isam δεν μεγαλώνει με ενδιάμεσα δεδομένα και, αν κάτι πάει στραβά, δεν μένουν σκουπίδια μέσα του.
     \item Ο κώδικας της ταξινόμησης χρησιμοποιεί παντού τη σταθερά \texttt{ISAM\_BUFFERS\_FOR\_SORTING} και όχι το 50, ώστε να δουλεύει για οποιαδήποτε τιμή από 3 και πάνω (με $B=3$ έχουμε $K=2$ runs εισόδου και 1 έξοδο). Αν η τιμή είναι μικρότερη από 3, η συνάρτηση επιστρέφει σφάλμα.
-    \item Οι ανταλλαγές της ταξινόμησης γίνονται απευθείας στα δεδομένα των pinned blocks, χωρίς βοηθητικούς πίνακες. Χρησιμοποιούμε μόνο ένα μικρό προσωρινό buffer για ένα ζεύγος (στην ανταλλαγή) και ένα buffer του ενός block, για να αντιγράψουμε ένα ταξινομημένο block στο προσωρινό αρχείο.
+    \item Οι ανταλλαγές της ταξινόμησης γίνονται απευθείας στα δεδομένα των pinned blocks, χωρίς βοηθητικούς πίνακες. Χρησιμοποιούμε μόνο ένα μικρό προσωρινό buffer για ένα ζεύγος (στην ανταλλαγή), και ένα buffer του ενός block για να αντιγράψουμε ένα ταξινομημένο block στο προσωρινό αρχείο.
     \item Τα διπλότυπα κλειδιά επιτρέπονται (π.χ. στο \texttt{city}). Στο ταξινομημένο ευρετήριο ξεκινάμε από το τελευταίο block με πρώτο κλειδί \emph{γνήσια μικρότερο} από την τιμή, ώστε να μην χάσουμε διπλότυπα που ξεκινούν στο προηγούμενο block.
     \item Στην \texttt{ISAM\_InsertEntry} το κλειδί αντιγράφεται με μήκος \texttt{attrLen}, άρα ο caller πρέπει να δίνει ολόκληρο το πεδίο της εγγραφής (π.χ. \texttt{record.firstname}) και όχι ένα μικρότερο string.
     \item Όπως στην Άσκηση 1, κάθε \texttt{BF\_GetBlock} και \texttt{BF\_AllocateBlock} έχει το δικό του \texttt{BF\_UnpinBlock} (και στις διαδρομές σφάλματος), και το \texttt{BF\_Block\_Destroy} καλείται μετά το unpin. Στην ταξινόμηση, σε οποιοδήποτε σφάλμα, η βοηθητική συνάρτηση \texttt{Cleanup} κάνει unpin ό,τι έχει μείνει pinned και σβήνει τα προσωρινά αρχεία.
@@ -194,7 +197,16 @@
 \subsection*{5. myisam.c}
 \vspace{0.2cm}
 
+\emph{(Θα συμπληρωθεί όταν ολοκληρωθεί το \texttt{myisam.c}.)}
 
-%%%% to ftiaxnoume meta 
+\vspace{0.45cm}
+\subsection*{6. Ποιος έκανε τι}
+\vspace{0.2cm}
+
+\begin{itemize}
+    \item \textbf{[Όνομα 1]:} [π.χ. ISAM\_CreateIndex, ISAM\_DestroyIndex, \ldots]
+    \item \textbf{[Όνομα 2]:} [π.χ. ISAM\_GetNextEntry, ISAM\_PrintError, \ldots]
+    \item \textbf{Μαζί:} [π.χ. σχεδιασμός της διάταξης του αρχείου, έλεγχοι, write-up]
+\end{itemize}
 
 \end{document}
