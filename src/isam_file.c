@@ -387,7 +387,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     snprintf(TempName[0], sizeof(TempName[0]), "Temp_Sort0_%d.bf", IndexFileDesc);
     snprintf(TempName[1], sizeof(TempName[1]), "Temp_Sort1_%d.bf", IndexFileDesc);
     int TotalBlocks = meta -> last_block_id;
-    char *BlockPointers[ISAM_BUFFERS_FOR_SORTING];
+    char *BlockPointers[ISAM_BUFFERS_FOR_SORTING] = {0};
     if(TotalBlocks <= ISAM_BUFFERS_FOR_SORTING)
     {
         for(int i = 0; i < TotalBlocks; i++)
@@ -693,7 +693,7 @@ static ISAM_metadata *getMetadata(ISAM_info *info) {
 }
 
 // διαβάζει το πλήθος ζευγών ενός block (1ου ή 2ου επιπέδου)
-static int getBlockCount(ISAM_info *info, char *data) {
+static int getBlockCount(char *data) {
     int count;
     memcpy(&count, data, sizeof(int));
     return count;
@@ -702,8 +702,7 @@ static int getBlockCount(ISAM_info *info, char *data) {
 // επιστρέφει <0, 0, >0 ανάλογα με το αν key1 < key2, key1 == key2, key1 > key2
 static int compareKeys(ISAM_info *info, void *key1, void *key2) {
     if (info->attrType == 0) {
-        int a;
-        int b;
+        int a, b;
         memcpy(&a, key1, sizeof(int));
         memcpy(&b, key2, sizeof(int));
         if (a < b) {
@@ -739,7 +738,7 @@ static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *va
         }
 
         char *data = BF_Block_GetData(block);
-        int count = getBlockCount(info, data);
+        int count = getBlockCount(data);
 
         for (int slot = 0; slot < count && done == 0; slot++) {
             char *entry = data + sizeof(int) + slot * info->entry_size;
@@ -824,7 +823,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         }
         
         char *data = BF_Block_GetData(block);
-        int count = getBlockCount(info, data);
+        int count = getBlockCount(data);
 
         while (info->iterator_slot < count && finished == 0) { // όλα τα blocks ή το βρήκα 
             char *entry = data + sizeof(int) + info->iterator_slot * info->entry_size;

@@ -6,6 +6,8 @@
 
 #include "record.h"
 
+int TotalIOS = 0;
+
 const char* firstnames[] = {
     "Alexandros",  // Αλέξανδρος
     "Sofia",       // Σοφία
