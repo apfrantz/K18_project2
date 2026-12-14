@@ -9,6 +9,7 @@
 #include "hp_file.h"
 #include "isam_file.h"
 
+/* Αντιστοίχιζει τον κωδικό domain στο όνομα και το μήκος σε Bytes του πεδίου */
 static void GetDomain(int domain, char **attrName, int *attrLen)
 {
   switch (domain)
@@ -39,6 +40,7 @@ static void GetDomain(int domain, char **attrName, int *attrLen)
   }
 }
 
+/* Επιστρέφει δείκτη στο πεδίο-κλειδί της εγγραφής ανάλογα με το επιλεγμένο domain */
 static void *GetKeyPointer(Record *record, int domain)
 {
   switch (domain)
@@ -58,6 +60,7 @@ static void *GetKeyPointer(Record *record, int domain)
   }
 }
 
+/* Εντοπίζει το domain από το όνομα του .isam αρχείου, όταν δεν δίνεται -d στην αναζήτηση */
 static int InferDomainFromIndexName(const char *indexName){
   if(strstr(indexName, "-firstname.isam") != NULL)
   {
@@ -78,6 +81,7 @@ static int InferDomainFromIndexName(const char *indexName){
   return 0;
 }
 
+/* Ελέγχει αν μια εγγραφή του heap file ικανοποιεί τη συνθήκη (domain <operation> value) */
 static int MatchesCondition(const Record *record, int domain, int operation, int intValue, const char *strValue){
   int Compare = 0;
   if(domain == 0)
@@ -117,14 +121,14 @@ static int MatchesCondition(const Record *record, int domain, int operation, int
 
 int main(int argc, char *argv[])
 {
-  char *inputFile = NULL; // -i
-  char *relation = NULL;  // -r
-  char *indexName = NULL; // -x
-  char *value = NULL;     // -v
-  int domain = 0;         // -d (default 0 = id)
+  char *inputFile = NULL; // -i: αρχείο εισόδου κειμένου
+  char *relation = NULL;  // -r: όνομα αρχείου δεδομένων (hep file)
+  char *indexName = NULL; // -x: όνομα αρχείου ευρετηρίου .isam
+  char *value = NULL;     // -v: τιμή αναζήτησης
+  int domain = 0;         // -d: domain ευρετηρίου (default 0 = id)
   int hasDomain = 0;
-  int operation = 1;      // -o (default 1 = EQUAL)
-  int onlyCount = 0;      // -y
+  int operation = 1;      // -o: τελεστής σύγκρισης (default 1 = EQUAL)
+  int onlyCount = 0;      // -y: εκτύπωση μόνο του πλήθους αποτελεσμάτων
 
   // διάβασμα των ορισμάτων: κάθε σημαία ακολουθείται από την τιμή της (εκτός από το -y)
   for(int i = 1; i < argc; i++)
@@ -170,8 +174,8 @@ int main(int argc, char *argv[])
   BF_ErrorCode BFError;
   HP_ErrorCode HPError;
   ISAM_ErrorCode ISAMError;
-
-  if (inputFile != NULL)
+  /* Δημιουργία heap file και ISAM index από αρχείο εισόδου (-i) */
+  if(inputFile != NULL)
   {
     char *attrName;
     int attrLen;
@@ -179,7 +183,7 @@ int main(int argc, char *argv[])
 
     char isamFile[256];
     snprintf(isamFile, sizeof(isamFile), "%s-%s.isam", relation, attrName);
-
+    /* Δημιουργία και άνοιγμα του αρχείου σωρού */
     HPError = HP_CreateFile(relation);
     if(HPError != HP_OK)
     {
@@ -204,7 +208,7 @@ int main(int argc, char *argv[])
       return EXIT_FAILURE;
     }
     ISAMError = ISAM_OpenIndexFile(isamFile, &indexFileDesc);
-    if (ISAMError != ISAM_OK)
+    if(ISAMError != ISAM_OK)
     {
       ISAM_PrintError("ISAM_OpenIndexFile");
       HP_CloseFile(HPFileDesc);
@@ -212,7 +216,7 @@ int main(int argc, char *argv[])
     }
     /* διάβασμα εγγραφών από το input file και εισαγωγή σε HP file και ISAM file */
     FILE *fp = fopen(inputFile, "r");
-    if (fp == NULL)
+    if(fp == NULL)
     {
       perror("fopen");
       ISAM_CloseIndexFile(indexFileDesc);
@@ -232,7 +236,7 @@ int main(int argc, char *argv[])
         HP_CloseFile(HPFileDesc);
         return EXIT_FAILURE;
       }
-
+      /* η εγγραφή μπήκε στο τελευταίο μπλοκ του αρχείο σωρού */
       int BlockNum;
       BFError = BF_GetBlockCounter(HPFileDesc, &BlockNum);
       if(BFError != BF_OK)
@@ -257,6 +261,7 @@ int main(int argc, char *argv[])
       }
     }
     fclose(fp);
+    /* Ταξινόμηση 1ου επιπέδου και κατασκευή 2ου επιπέδου */
     ISAMError = ISAM_SortAscending(indexFileDesc);
     if(ISAMError != ISAM_OK)
     {
@@ -268,9 +273,9 @@ int main(int argc, char *argv[])
     ISAM_CloseIndexFile(indexFileDesc);
     HP_CloseFile(HPFileDesc);
   }
+  /* Κατασκευή νέου ISAM index πάνω σε υπάρχον heap file (χωρίς -i και -v) */
   else if(value == NULL && indexName == NULL)
   {
-    /* δημιουργία ISAM index πάνω σε υπάρχον heap file (-r relation [-d domain]) */
     char *attrName;
     int attrLen;
     GetDomain(domain, &attrName, &attrLen);
@@ -302,6 +307,7 @@ int main(int argc, char *argv[])
       HP_CloseFile(HPFileDesc);
       return EXIT_FAILURE;
     }
+    /* Σάρωση όλων των data blocks του HP και εισαγωγή στο ευρετήριο */
     int NumberOfBlocks = 0;
     BFError = BF_GetBlockCounter(HPFileDesc, &NumberOfBlocks);
     if(BFError != BF_OK)
@@ -340,9 +346,9 @@ int main(int argc, char *argv[])
     ISAM_CloseIndexFile(indexFileDesc);
     HP_CloseFile(HPFileDesc);
   }
+  /* Αναζήτηση εγγραφών (-v) σειριακά στο HP ή μέσω ευρετηρίου (-x) */
   else
   {
-    /* αναζήτηση */
     if(value == NULL)
     {
       fprintf(stderr, "Missing argument -v value\n");
@@ -372,6 +378,7 @@ int main(int argc, char *argv[])
 
     int MatchesCount = 0;
 
+    /* Χωρίς το όρισμα -x: σειριακή σάρωση ολόκληρου του heap file */
     if(indexName == NULL)
     {
       for(int BlockID = 1; BlockID < NumberOfBlocks; BlockID++)
@@ -392,9 +399,9 @@ int main(int argc, char *argv[])
         }
       }
     }
+    /* Με το όρισμα -x, αναζήτηση μέσω ISAM index */
     else
     {
-      /* αναζήτηση μεσω ISAM index */
       int indexFileDesc;
       ISAMError = ISAM_OpenIndexFile(indexName, &indexFileDesc);
       if(ISAMError != ISAM_OK)
@@ -403,6 +410,7 @@ int main(int argc, char *argv[])
         HP_CloseFile(HPFileDesc);
         return EXIT_FAILURE;
       }
+      /* Πίνακας Visited ώστε σε LESS_THAN / GREATER_THAN να μην διαβάζουμε το ίδιο HP_Block για δεύτερη φορά */
       int VisitedSize = (NumberOfBlocks > 0)? NumberOfBlocks: 1;
       unsigned char Visited[VisitedSize];
       memset(Visited, 0, sizeof(Visited));
@@ -414,6 +422,7 @@ int main(int argc, char *argv[])
           Visited[BlockID] = 1;
           Record record;
           int Position = 0;
+          /* Ελέγχουμε κάθε εγγραφή του block, καθώς το block περιέχει και άσχετες εγγραφές */
           while(HP_GetEntry(HPFileDesc, BlockID, Position, &record) == HP_OK)
           {
             if(MatchesCondition(&record, SearchDomain, operation, intValue, value))
@@ -443,6 +452,7 @@ int main(int argc, char *argv[])
     }
     HP_CloseFile(HPFileDesc);
   }
+  /* Κλείσιμο επιπέδων και εκτύπωση συνολικών προσπελάσεων μπλοκ */
   ISAM_Close();
   BF_Close();
   printf("\n>> Total I/Os: %d\n", TotalIOS);

@@ -14,7 +14,7 @@ static ISAM_info OpenFiles[BF_MAX_OPEN_FILES];
 static ISAM_ErrorCode LastError = ISAM_OK;
 
 /* Βοηθητικό macro: καλεί μια συνάρτηση του επιπέδου BF και, σε περίπτωση
-   σφάλματος, εκτυπώνει την περιγραφή του και επιστρέφει HP_ERROR */
+   σφάλματος, εκτυπώνει την περιγραφή του και επιστρέφει ISAM_ERROR */
 #define CALL_BF(call)            \
 {                                \
     BF_ErrorCode code = call;    \
@@ -302,8 +302,8 @@ typedef struct RunCursor {
     int CurrentBlock;      // Τρέχον block του run στο προσωρινό αρχείο
     int EndBlock;          // Όριο τέλους του run
     int CurrentSlot;       // Τρέχουσα καταχώρηση μέσα στο Current Block
-    int NumberofEntries;   // Δείκτης στα δεδομένα του pinned buffer
-    char *Data;
+    int NumberofEntries;   // Σύνολο καταχωρήσεων του Current block
+    char *Data;            // Δείκτης στα δεδομένα του pinned buffer
 } RunCursor;
 
 static int CompareEntries(const char *a, const char *b, int attrType, int attrLen){
@@ -692,7 +692,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
         }
         Pinned[0] = 1;
         char *Level1Data = BF_Block_GetData(Buffers[0]);
-        /* Δέσμευση νέου dierectory block στο τέλος του αρχείου όταν χρειάζεται */
+        /* Δέσμευση νέου directory block στο τέλος του αρχείου όταν χρειάζεται */
         if(DirSlot == 0)
         {
             Error = BF_AllocateBlock(IndexFileDesc, Buffers[1]);
