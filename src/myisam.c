@@ -221,7 +221,7 @@ int main(int argc, char *argv[])
     }
     Record record;
     memset(&record, 0, sizeof(Record));
-    while(memset(&record, 0, sizeof(Record)), fscanf(fp, "%d,%24[^,],%19[^,],%d,%19[^,\r\n]", &record.id, record.firstname, record.lastname, &record.postcode, record.city) == 5)
+    while(memset(&record, 0, sizeof(Record)), fscanf(fp, "%d, %24[^,], %19[^,], %d, %19[^,\r\n]", &record.id, record.firstname, record.lastname, &record.postcode, record.city) == 5)
     {
       HPError = HP_InsertEntry(HPFileDesc, record);
       if(HPError != HP_OK)

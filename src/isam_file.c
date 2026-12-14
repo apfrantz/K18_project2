@@ -7,9 +7,10 @@
 #include "bf.h"
 #include "isam_file.h"
 
+/* Πίνακας ανοιχτών αρχείων ευρετηρίου, κρατάει pinned το block 0 και την κατάσταση του iterator */
 static ISAM_info OpenFiles[BF_MAX_OPEN_FILES];
 
-// ο κωδικός του τελευταίου σφάλματος, για την ISAM_PrintError
+/* Κωδικός τελευταίου σφάλματος για την ISAM_PrintError */
 static ISAM_ErrorCode LastError = ISAM_OK;
 
 /* Βοηθητικό macro: καλεί μια συνάρτηση του επιπέδου BF και, σε περίπτωση
@@ -30,8 +31,8 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
         return ISAM_ERROR;
     }
 
-    BF_ErrorCode file_code;
     int file_desc;
+    BF_ErrorCode file_code;
 
     // το όνομα του ευρετηρίου είναι fileName-attrName.isam
     char indexName[100];
@@ -42,14 +43,14 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
         return ISAM_ERROR;
     }
 
-    // αν το αρχείο υπάρχει ήδη η BF_CreateFile επιστρέφει σφάλμα
+    /* Δημιουργία νέου αρχείου BF, αποτυγχάνει αν υπάρχει ήδη */
     CALL_BF(BF_CreateFile(indexName));
-
     CALL_BF(BF_OpenFile(indexName, &file_desc));
 
     BF_Block *block;
     BF_Block_Init(&block);
 
+    /* Δέσμευση block 0 για τα μεταδεδομένα */
     file_code = BF_AllocateBlock(file_desc, block);
     if (file_code != BF_OK) {
         BF_PrintError(file_code);
@@ -61,7 +62,7 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
 
     char *data = BF_Block_GetData(block);
 
-    // το block 0 κρατάει "ISAMFILE" και τα μεταδεδομένα
+    // Το block 0 κρατάει "ISAMFILE" και στη συνέχεια τη δομή των μεταδεδομένων
     memset(data, 0, BF_BLOCK_SIZE);
     memcpy(data, "ISAMFILE", 8);
 
@@ -73,7 +74,8 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     BF_Block_SetDirty(block);
 
     file_code = BF_UnpinBlock(block);
-    if (file_code != BF_OK) {
+    if(file_code != BF_OK)
+    {
         BF_PrintError(file_code);
         BF_Block_Destroy(&block);
         BF_CloseFile(file_desc);
@@ -87,16 +89,18 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     return ISAM_OK;
 }
 
-
-ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName) {
-    if (IndexFileName == NULL) {
+ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName){
+    if(IndexFileName == NULL)
+    {
         LastError = ISAM_ERROR;
         return ISAM_ERROR;
     }
 
-    // αν το αρχείο είναι ανοιχτό δεν μπορεί να διαγραφεί
-    for (int i = 0; i < BF_MAX_OPEN_FILES; i++) {
-        if (OpenFiles[i].headerBlock != NULL && strcmp(OpenFiles[i].fileName, IndexFileName) == 0) {
+    // αν το αρχείο είναι ανοιχτό στον πίνακα OpenFiles δεν μπορεί να διαγραφεί
+    for(int i = 0; i < BF_MAX_OPEN_FILES; i++)
+    {
+        if(OpenFiles[i].headerBlock != NULL && strcmp(OpenFiles[i].fileName, IndexFileName) == 0)
+        {
             fprintf(stderr, "%s is open and cannot be destroyed\n", IndexFileName);
             LastError = ISAM_ERROR;
             return ISAM_ERROR;
@@ -104,7 +108,8 @@ ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName) {
     }
 
     // διαγραφή από το σύστημα αρχείων
-     if (remove(IndexFileName) != 0) {
+    if(remove(IndexFileName) != 0)
+    {
         perror(IndexFileName);
         LastError = ISAM_ERROR;
         return ISAM_ERROR;
@@ -116,6 +121,7 @@ ISAM_ErrorCode ISAM_DestroyIndex(const char *IndexFileName) {
 ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc){
     if(IndexFileDesc == NULL || IndexFileName == NULL)
     {
+        LastError = ISAM_ERROR;
         return ISAM_ERROR;
     }
 
@@ -123,9 +129,11 @@ ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc)
     if(*IndexFileDesc < 0 || *IndexFileDesc > BF_MAX_OPEN_FILES - 1 || OpenFiles[*IndexFileDesc].headerBlock != NULL)
     {
         BF_CloseFile(*IndexFileDesc);
+        LastError = ISAM_ERROR;
         return ISAM_ERROR;
     }
 
+    /* το block 0 γίνεται pin και μένει στη μνήμη μέχρι το ISAM_CloseIndexFile */
     BF_Block *Block0;
     BF_Block_Init(&Block0);
     BF_ErrorCode GetCode = BF_GetBlock(*IndexFileDesc, 0, Block0);
@@ -138,6 +146,7 @@ ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc)
         return ISAM_ERROR;
     }
 
+    /* έλεγχος εγκυρότητας αρχειου ISAM μέσω της υπογραφής "ISAMFILE" */
     char *Data = BF_Block_GetData(Block0);
     if(memcmp(Data, "ISAMFILE", 8) != 0)
     {
@@ -148,11 +157,13 @@ ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc)
         LastError = ISAM_ERROR;
         return ISAM_ERROR;
     }
+
     ISAM_info *info = &OpenFiles[*IndexFileDesc];
     info -> fileDesc = *IndexFileDesc;
     info -> headerBlock = Block0;
-    strncpy(info -> fileName, IndexFileName, 100);
+    strncpy(info -> fileName, IndexFileName, sizeof(info -> fileName) - 1);
     info -> iterator_active = 0;
+
     ISAM_metadata *meta = (ISAM_metadata*)(Data + 8);
     if(!strcmp(meta -> attrName, "id") || !strcmp(meta -> attrName, "postcode"))
     {
@@ -162,6 +173,7 @@ ISAM_ErrorCode ISAM_OpenIndexFile(const char *IndexFileName, int *IndexFileDesc)
     {
         info -> attrType = 1;
     }
+    /* Κάθε μπλοκ έχει 4 bytes header με το πλήθος των εγγραφών και στη συνέχεια βρίσκονται τα ζεύγη [key, blockID] */
     info -> entry_size = meta -> attrLen + sizeof(int);
     info -> max_entries = (BF_BLOCK_SIZE - sizeof(int)) / info -> entry_size;
     return ISAM_OK;
@@ -173,6 +185,7 @@ ISAM_ErrorCode ISAM_CloseIndexFile(int IndexFileDesc){
         LastError = ISAM_ERROR;
         return ISAM_ERROR;
     }
+    /* Γίνεται unpin και αποδέσμευση του block 0 */
     BF_Block *Block0 = OpenFiles[IndexFileDesc].headerBlock;
     BF_ErrorCode UnpinCode = BF_UnpinBlock(Block0);
     if(UnpinCode != BF_OK)
@@ -196,6 +209,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     ISAM_info *info = &OpenFiles[IndexFileDesc];
     char *Data = BF_Block_GetData(info -> headerBlock);
     ISAM_metadata *meta = (ISAM_metadata*)(Data + 8);
+    /* Αν έχει γίνει ταξινόμηση του ευρετηρίου τότε δεν μπορεί να γίνει η εισαγωγή */
     if(meta -> is_sorted == 1)
     {
         LastError = ISAM_ERROR;
@@ -207,6 +221,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     BF_ErrorCode ErrorCode;
     if(meta -> last_block_id == 0)
     {
+        /* Δέσμευση του block 1 */
         ErrorCode = BF_AllocateBlock(IndexFileDesc, Block);
         if(ErrorCode != BF_OK)
         {
@@ -221,6 +236,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     }
     else
     {
+        /* Προσπέλαση του τελευταίου block του 1ου επιπέδου */
         ErrorCode = BF_GetBlock(IndexFileDesc, meta -> last_block_id, Block);
         if(ErrorCode != BF_OK)
         {
@@ -229,6 +245,7 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
             return ISAM_ERROR;
         }
         BlockData = BF_Block_GetData(Block);
+        /* Αν το τελευταίο block γέμισε, γίνεται unpin και δέσμευση του νέου block */
         if(*(int*)BlockData == info -> max_entries)
         {
             ErrorCode = BF_UnpinBlock(Block);
@@ -255,8 +272,18 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
             (*(int*)BlockData)++;
         }
     }
+    /* Εγγραφή ζεύγους [key, blockID] στη νέα θέση */
     int slot = (*(int*)BlockData) - 1;
-    memcpy(BlockData + sizeof(int) + info -> entry_size * slot, entryValue, meta -> attrLen);
+    char *KeyDestination = BlockData + sizeof(int) + info -> entry_size * slot;
+    if(info -> attrType == 0)
+    {
+        memcpy(KeyDestination, entryValue, sizeof(int));
+    }
+    else
+    {
+        memset(KeyDestination, 0, meta -> attrLen);
+        strncpy(KeyDestination, (const char*)entryValue, meta -> attrLen);
+    }
     memcpy(BlockData + sizeof(int) + info -> entry_size * slot + meta -> attrLen, entryBlockID, sizeof(int));
     BF_Block_SetDirty(Block);
     ErrorCode = BF_UnpinBlock(Block);
@@ -270,11 +297,12 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     return ISAM_OK;
 }
 
+/* Δομή για την παρακολούθηση κάθε ενεργού run στο K-way merge */
 typedef struct RunCursor {
-    int CurrentBlock;
-    int EndBlock;
-    int CurrentSlot;
-    int NumberofEntries;
+    int CurrentBlock;      // Τρέχον block του run στο προσωρινό αρχείο
+    int EndBlock;          // Όριο τέλους του run
+    int CurrentSlot;       // Τρέχουσα καταχώρηση μέσα στο Current Block
+    int NumberofEntries;   // Δείκτης στα δεδομένα του pinned buffer
     char *Data;
 } RunCursor;
 
@@ -298,12 +326,15 @@ static void SwapEntries(char *a, char *b, int entrySize){
     memcpy(b, temp, entrySize);
 }
 
+/* Μετατρέπει έναν ενιαίο σειριακό δείκτη index σε δείκτη μνήμης πάνω στα pinned blocks,
+   ώστε η ταξινόμηση να γίνεται απευθείας στα buffers χωρίς βοηθητικούς πίνακες */
 static char *GetPinnedEntry(char **BlockPointers, int maxEntries, int EntrySize, int index){
     int b = index / maxEntries;
     int slot = index % maxEntries;
     return BlockPointers[b] + sizeof(int) + slot * EntrySize;
 }
 
+/* In place Insertion Sort απευθείας πάνω στα δεδομένα των pinned blocks */
 static void SortPinnedBlocks(char **BlockPointers, int TotalEntries, int MaxEntries, int EntrySize, int AttrType, int AttrLen){
     for(int i = 1; i < TotalEntries; i++)
     {
@@ -323,6 +354,7 @@ static void SortPinnedBlocks(char **BlockPointers, int TotalEntries, int MaxEntr
     }
 }
 
+/* Αποδέσμευση των pinned buffers, δομών BF_Block και προσωρινών αρχείων */
 static ISAM_ErrorCode Cleanup(BF_Block **Buffers, int *Pinned, int TempFileDesc[2], char TempName[2][64], BF_ErrorCode Error){
     if(Error != BF_OK)
     {
@@ -361,10 +393,12 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     ISAM_info *info = &OpenFiles[IndexFileDesc];
     char *Data = BF_Block_GetData(info -> headerBlock);
     ISAM_metadata *meta = (ISAM_metadata*)(Data + 8);
+    /* Αν είναι ήδη ταξινομημένο, δεν γίνεται τίποτα */
     if(meta -> is_sorted == 1)
     {
         return ISAM_OK;
     }
+    /* Αν το ευρετήριο είναι άδειο, το μαρκάρουμε ως ταξινομημένο χωρίς 2ο επίπεδο */
     if(meta -> last_block_id == 0)
     {
         meta -> is_sorted = 1;
@@ -388,6 +422,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     snprintf(TempName[1], sizeof(TempName[1]), "Temp_Sort1_%d.bf", IndexFileDesc);
     int TotalBlocks = meta -> last_block_id;
     char *BlockPointers[ISAM_BUFFERS_FOR_SORTING] = {0};
+    /* Αν όλα τα blocks χωράνε ταυτόχρονα στους διαθέσιμους buffers, γίνεται κατευθείαν in place ταξινόμηση */
     if(TotalBlocks <= ISAM_BUFFERS_FOR_SORTING)
     {
         for(int i = 0; i < TotalBlocks; i++)
@@ -413,6 +448,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             }
         }
     }
+    /* External Merge Sort */
     else
     {
         /* σε περίπτωση που υπάρχει και άλλο αρχείο με
@@ -428,6 +464,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
         {
             return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
         }
+        /* Pass 0: Διαβάζουμε ανά ISAM_BUFFERS_FOR_SORTING blocks, ταξινομούμε τη μνήμη και γράφουμε αρχικά runs στο Temp_Sort0 */
         char BlockCopy[BF_BLOCK_SIZE];
         for(int StartBlock = 1; StartBlock <= TotalBlocks; StartBlock += ISAM_BUFFERS_FOR_SORTING)
         {
@@ -473,13 +510,17 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                 }
             }
         }
+        /* Περάσματα συγχώνευσης: K input buffers + 1 output buffer (Buffers[K]) */
         int K = ISAM_BUFFERS_FOR_SORTING - 1;
         int RunSize = ISAM_BUFFERS_FOR_SORTING;
         int SourceIndex = 0;
         RunCursor Runs[K];
+        /* Κάθε επανάληψη εκτελεί ένα πέρασμα συγχώνευσης ομάδων των K runs,
+           πολλαπλασιάζοντας το μέγεθος κάθε run με K, μέχρι να απομείνει 1 ενιαίο ταξινομημένο run */
         while(RunSize < TotalBlocks)
         {
             int DestinationIndex = 1 - SourceIndex;
+            /* Στο τελικό πέρασμα γράφουμε απευθείας πίσω στα blocks 1..Total Blocks */
             int IsFinalPass = RunSize * K < TotalBlocks ? 0: 1;
             if(IsFinalPass == 0)
             {
@@ -497,6 +538,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             }
             int OutputBlockID = 0, OutputSlot = 0;
             char *OutputData = NULL;
+            /* Συγχώνευση κάθε ομάδας έως K διαδοχικών runs */
             for(int GroupStart = 0; GroupStart < TotalBlocks; GroupStart += K * RunSize)
             {
                 int ActiveRuns = 0;
@@ -512,7 +554,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                     Runs[i].CurrentSlot = 0;
                     ActiveRuns++;
                 }
-                /* κάνουμε pin το πρώτο block κάθε ενεργού run */
+                /* Κάνουμε pin το πρώτο block κάθε ενεργού run */
                 for(int i = 0; i < ActiveRuns; i++)
                 {
                     Error = BF_GetBlock(TempFileDesc[SourceIndex], Runs[i].CurrentBlock, Buffers[i]);
@@ -524,6 +566,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                     Runs[i].Data = BF_Block_GetData(Buffers[i]);
                     Runs[i].NumberofEntries = *(int*)Runs[i].Data;
                 }
+                /* Επιλογή της μικρότερης τρέχουσας εγγραφής από τα K runs και εγγραφή στο output buffer */
                 while(1)
                 {
                     int BestRun = -1;
@@ -567,6 +610,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                     char *DestinationEntry = OutputData + 4 + OutputSlot *info -> entry_size;
                     memcpy(DestinationEntry, BestKey, info -> entry_size);
                     OutputSlot++;
+                    /* Αν γέμισε το output block, το κάνουμε dirty και unpin */
                     if(OutputSlot == info -> max_entries)
                     {
                         *(int*)OutputData = OutputSlot;
@@ -606,7 +650,8 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                     }
                 }
             }
-            /* αν έμεινε μισογεμάτο το output block στο τέλος του περάσματος */
+            /* αν έμεινε μισογεμάτο το output block, γράφουμε τον τελικό μετρητή εγγραφών
+               στην αρχή του block, το σημαδεύουμε ως dirty και το κάνουμε unpin */
             if(OutputSlot > 0)
             {
                 *(int*)OutputData = OutputSlot;
@@ -618,6 +663,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                     return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
                 }
             }
+            /* Κλείσιμο και διαγραφή του προσωρινού αρχείου εισόδου του περάσματος */
             Error = BF_CloseFile(TempFileDesc[SourceIndex]);
             if(Error != BF_OK)
             {
@@ -632,8 +678,11 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             }
         }
     }
+    /* Κατασκευή 2ου επιπέδου στο τέλος του αρχείου και Αποθήκευση ως [1ο κλειδί του block,
+       BlockID] για κάθε block του ταξινομημένου 1ου επιπέδου*/
     int DirBlocksCount = 0, DirSlot = 0;
     char *DirData = NULL;
+    /* Σάρωση 1ου επιπέδου στο buffers[0] και κατασκευή 2ου επιπέδου στο buffers[1] */
     for(int BlockID = 1; BlockID <= TotalBlocks; BlockID++)
     {
         Error = BF_GetBlock(IndexFileDesc, BlockID, Buffers[0]);
@@ -643,6 +692,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
         }
         Pinned[0] = 1;
         char *Level1Data = BF_Block_GetData(Buffers[0]);
+        /* Δέσμευση νέου dierectory block στο τέλος του αρχείου όταν χρειάζεται */
         if(DirSlot == 0)
         {
             Error = BF_AllocateBlock(IndexFileDesc, Buffers[1]);
@@ -654,6 +704,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             DirData = BF_Block_GetData(Buffers[1]);
             DirBlocksCount++;
         }
+        /* Εγγραφή [1ο κλειδί του block, BlockID] στο directory μετά τα 4 Bytes του header*/
         char *DirEntry = DirData + 4 + DirSlot * info -> entry_size;
         memcpy(DirEntry, Level1Data + 4, meta -> attrLen);
         memcpy(DirEntry + meta -> attrLen, &BlockID, sizeof(int));
@@ -664,6 +715,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
         {
             return Cleanup(Buffers, Pinned, TempFileDesc, TempName, Error);
         }
+        /* Ενημέρωση μετρητή , dirty και unpin όταν γεμίσει το directory block ή στο τέλος */
         if(DirSlot == info -> max_entries || BlockID == TotalBlocks)
         {
             *(int*)DirData = DirSlot;
@@ -677,6 +729,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             DirSlot = 0;
         }
     }
+    /* Ενημέρωση μεταδεδομένων στο block 0 */
     meta -> dir_first_block = TotalBlocks + 1;
     meta -> dir_blocks = DirBlocksCount;
     meta -> is_sorted = 1;
@@ -884,7 +937,8 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
 void ISAM_PrintError(char *ErrorString) {
     const char *message;
 
-    switch (LastError) {
+    switch(LastError)
+    {
         case ISAM_OK:
             message = "no error";
             break;
@@ -902,9 +956,12 @@ void ISAM_PrintError(char *ErrorString) {
             break;
     }
 
-    if (ErrorString != NULL) {
+    if(ErrorString != NULL)
+    {
         fprintf(stderr, "%s: %s\n", ErrorString, message);
-    } else {
+    }
+    else
+    {
         fprintf(stderr, "%s\n", message);
     }
 }
