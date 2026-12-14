@@ -739,8 +739,9 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
 }
 
 
-// Helper functions 
+// Helper functions (for ISAM_GetNextEntry)
 
+// τα metadata βρίσκονται στο header block, 8 bytes μετά την αρχή του
 static ISAM_metadata *getMetadata(ISAM_info *info) {
     return (ISAM_metadata *)(BF_Block_GetData(info->headerBlock) + 8);
 }
@@ -748,14 +749,17 @@ static ISAM_metadata *getMetadata(ISAM_info *info) {
 // διαβάζει το πλήθος ζευγών ενός block (1ου ή 2ου επιπέδου)
 static int getBlockCount(char *data) {
     int count;
+    // το πλήθος είναι ο πρώτος int του block
     memcpy(&count, data, sizeof(int));
     return count;
 }
 
 // επιστρέφει <0, 0, >0 ανάλογα με το αν key1 < key2, key1 == key2, key1 > key2
 static int compareKeys(ISAM_info *info, void *key1, void *key2) {
+    // attrType == 0 --> το κλειδί είναι int
     if (info->attrType == 0) {
         int a, b;
+        // memcpy γιατί οι δείκτες μπορεί να μην είναι ευθυγραμμισμένοι για int
         memcpy(&a, key1, sizeof(int));
         memcpy(&b, key2, sizeof(int));
         if (a < b) {
@@ -765,6 +769,7 @@ static int compareKeys(ISAM_info *info, void *key1, void *key2) {
         }
         return 0;
     }
+    // αλλιώς είναι string, συγκρίνουμε το πολύ attrLen χαρακτήρες
     return strncmp((char *)key1, (char *)key2, getMetadata(info)->attrLen);
 }
 
@@ -777,7 +782,9 @@ static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *va
     BF_Block *block;
     BF_Block_Init(&block);
 
+    // αν δεν βρούμε κανένα κλειδί μικρότερο, ξεκινάμε από το πρώτο block του 1ου επιπέδου
     int start = 1;
+    // done = 1 όταν βρεθεί το πρώτο κλειδί που δεν ξεκινά πριν την τιμή (δεν χρειάζεται ν δούμε άλλο)
     int done = 0;
 
     for (int i = 0; i < meta->dir_blocks && done == 0; i++) { // μέχρι να έχουμε δεί ολα τα blocks και βρουμε το σημειο που ψαχνουμε 
@@ -794,17 +801,21 @@ static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *va
         int count = getBlockCount(data);
 
         for (int slot = 0; slot < count && done == 0; slot++) {
+            // κάθε ζεύγος του 2ου επιπέδου είναι (κλειδί, id block του 1ου επιπέδου), μετά τον int του count
             char *entry = data + sizeof(int) + slot * info->entry_size;
             int cmp = compareKeys(info, entry, value);
 
             // το block ξεκινά πριν από την τιμή που ψάχνουμε,
+            // (στο GREATER_THAN το ίσο δεν μας ενδιαφέρει, άρα μπορούμε να το προσπεράσουμε)
             if (cmp < 0 || (cmp == 0 && operation == GREATER_THAN)) {
+                // κρατάμε το id του block, το τελευταίο που θα κρατήσουμε είναι το σωστό
                 memcpy(&start, entry + meta->attrLen, sizeof(int));
             } else {
                 done = 1;
             }
         }
 
+        // unpin σε κάθε block που ανοίγουμε, ακόμα κι αν τελειώσαμε
         file_code = BF_UnpinBlock(block);
         if (file_code != BF_OK) {
             BF_PrintError(file_code);
@@ -820,6 +831,7 @@ static int findStartBlock(int fileDesc, ISAM_info *info, int operation, void *va
 
 ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
     
+    //έγκυρο και ανοιχτό αρχείο, μη NULL δείκτες και σωστό operation
     if (IndexFileDesc < 0 || IndexFileDesc >= BF_MAX_OPEN_FILES || OpenFiles[IndexFileDesc].headerBlock == NULL
         || value == NULL || retBlockID == NULL || operation < EQUAL || operation > GREATER_THAN) {
         LastError = ISAM_ERROR;
@@ -841,9 +853,11 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
             memcpy(info->iterator_value, value, sizeof(int));
         } else {
             strncpy(info->iterator_value, (char *)value, sizeof(info->iterator_value) - 1);
+            // το strncpy δεν βάζει πάντα '\0' αν το string είναι μεγάλο
             info->iterator_value[sizeof(info->iterator_value) - 1] = '\0';
         }
 
+        // default: ξεκινάμε από το πρώτο block του 1ου επιπέδου και πρώτο slot
         info->iterator_block = 1;
         info->iterator_slot = 0;
 
@@ -852,6 +866,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         if (meta->is_sorted == 1 && operation != LESS_THAN) {
             int start = findStartBlock(IndexFileDesc, info, operation, value);
             if (start == -1) {  
+                // αν error δεν αφήνουμε ενεργό iterator
                 info->iterator_active = 0;
                 LastError = ISAM_ERROR;
                 return ISAM_ERROR;
@@ -863,8 +878,10 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
     BF_Block *block;
     BF_Block_Init(&block);
 
+    // finished = 1 όταν στο sorted αρχείο δεν μπορεί να υπάρχει άλλο ταίριασμα
     int finished = 0;
     
+    // σάρωση των blocks του 1ου επιπέδου, συνεχίζοντας από εκεί που σταμάτησε η προηγούμενη κλήση
     while (info->iterator_block <= meta->last_block_id) {
         
         file_code = BF_GetBlock(IndexFileDesc, info->iterator_block, block);
@@ -879,17 +896,21 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         int count = getBlockCount(data);
 
         while (info->iterator_slot < count && finished == 0) { // όλα τα blocks ή το βρήκα 
+            // κάθε ζεύγος είναι (κλειδί, id block δεδομένων), μετά τον int του count
             char *entry = data + sizeof(int) + info->iterator_slot * info->entry_size;
             int cmp = compareKeys(info, entry, value);
 
-            // ο iterator προχωρά πριν επιστρέψουμε (ώστε η επόμενη κλήση να συνεχίσει από την επόμενη θέση)
+            // ο iterator προχωρά πριν επιστρέψουμε
             info->iterator_slot++;
 
+            // αν ταιριάζει το ζεύγος με το operation που ζητησαμε 
             if ((operation == EQUAL && cmp == 0) ||
                 (operation == LESS_THAN && cmp < 0) ||
                 (operation == GREATER_THAN && cmp > 0)) {
+                // επιστρέφουμε το id του block δεδομένων που βρίσκεται μετά το κλειδί
                 memcpy(retBlockID, entry + meta->attrLen, sizeof(int));
 
+                // unpin πριν γυρίσουμε, αλλιώς μένει κολλημένο το block στο buffer
                 file_code = BF_UnpinBlock(block);
                 if (file_code != BF_OK) {
                     BF_PrintError(file_code);
@@ -909,6 +930,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
             }
         }
 
+        // τελειώσαμε με αυτό το block (είτε το διαβάσαμε όλο είτε σταματήσαμε νωρίς)
         file_code = BF_UnpinBlock(block);
         if (file_code != BF_OK) {
             BF_PrintError(file_code);
@@ -918,8 +940,10 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         }
 
         if (finished == 1) {
+            // βγαίνουμε από το while και τα επόμενα blocks δεν θα ξαναδιαβαστούν
             info->iterator_block = meta->last_block_id + 1;
         } else {
+            // επόμενο block, από το πρώτο του slot
             info->iterator_block++;
             info->iterator_slot = 0;
         }
